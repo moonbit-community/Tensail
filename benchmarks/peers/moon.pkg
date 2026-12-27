@@ -1,0 +1,11 @@
+import {
+  "ZSeanYves/tensail" @ts,
+  "walkzzz/torch/tensor" @torch,
+  "walkzzz/torch/ops",
+  "moonbitstack/moonvec" @vec,
+  "moonbitstack/moonggml/tensor",
+  "moonbitstack/moonggml/graph",
+  "moonbitstack/moonggml/cpu",
+  "moonbitstack/moonggml/sched",
+  "moonbitlang/core/bench",
+} for "test"
