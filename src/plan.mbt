@@ -143,7 +143,8 @@ fn Instruction::eval(
   match self.op {
     Input => abort("input in plan body")
     Fill(value) => full(self.shape, value, dtype~)
-    Reshape => arg(0).reshape(self.shape)
+    Reshape(copy~) => arg(0).do_reshape(self.shape, copy~)
+    Contiguous => arg(0).contiguous()
     Detach => arg(0).detach()
     Expand => arg(0).broadcast_to(self.shape)
     Permute(order) => arg(0).permute(order)

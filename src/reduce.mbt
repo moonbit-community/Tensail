@@ -184,6 +184,22 @@ fn Tensor::reduce_sum(
   if axes.is_empty() {
     return self
   }
+  if recording.val is Some(r) {
+    let x = r.require(self)
+    let out = r.eager(() => self.reduce_sum(axes, keepdim, mean))
+    let y = if axes.length() == self.rank() {
+      x.reduce(None, keepdim, mean)
+    } else if axes.length() == 1 {
+      x.reduce(Some(axes[0]), keepdim, mean)
+    } else {
+      let mut reduced = x
+      for axis in axes {
+        reduced = reduced.reduce(Some(axis), true, mean)
+      }
+      reduced.reshape(out.layout.shape)
+    }
+    return recorded(out, y)
+  }
   let plan = reduction(self.layout, axes)
   let shape = if keepdim { plan.keep } else { plan.outer.shape }
   let buf = match self.buf {
@@ -212,11 +228,7 @@ pub fn Tensor::sum(
   axis? : Int32,
   keepdim~ : Bool = false,
 ) -> Tensor raise TensorError {
-  let out = self.reduce_sum(selected_axes(self.rank(), axis), keepdim, false)
-  if recording.val is Some(r) {
-    return r.save(out, r.require(self).reduce(axis, keepdim, false))
-  }
-  out
+  self.reduce_sum(selected_axes(self.rank(), axis), keepdim, false)
 }
 
 ///|
@@ -236,11 +248,7 @@ pub fn Tensor::mean(
   axis? : Int32,
   keepdim~ : Bool = false,
 ) -> Tensor raise TensorError {
-  let out = self.reduce_sum(selected_axes(self.rank(), axis), keepdim, true)
-  if recording.val is Some(r) {
-    return r.save(out, r.require(self).reduce(axis, keepdim, true))
-  }
-  out
+  self.reduce_sum(selected_axes(self.rank(), axis), keepdim, true)
 }
 
 ///|

@@ -172,3 +172,44 @@ test "shape guards do not authorize dtype, stride or tracking branches" {
   let p = @tensail.capture([x], xs => [xs[0].add(@tensail.scalar(5.0))])
   assert_eq(p.run([x.neg()])[0].to_array(), Array::make(5, 4.0))
 }
+
+///|
+test "layout-dependent replay preserves explicit copies and no-copy views" {
+  let sample = @tensail.ones([2, 3])
+  let strided = @tensail.arange(6).reshape([3, 2]).t()
+  let p = @tensail.capture([sample], xs => {
+    [xs[0].contiguous(), xs[0].reshape([6])]
+  })
+  let out = p.run([strided])
+  assert_true(out[0].is_contiguous())
+  assert_eq(out[1].to_array(), strided.to_array())
+  assert_eq(p.metal_summary().steps, 0)
+  let view = @tensail.capture([sample], xs => [xs[0].view([6])])
+  assert_true(failure(() => view.run([strided])) is @tensail.ShapeError(_))
+  assert_true(
+    failure(() => @tensail.capture([sample], xs => [xs[0].cast(F32)]))
+    is @tensail.CaptureError(_),
+  )
+}
+
+///|
+test "captured axis softmax and multiple reductions rebind independently of sample storage" {
+  let sample = @tensail.zeros([2, 3, 5], dtype=F16)
+  let p = @tensail.capture([sample], xs => {
+    [
+      xs[0].softmax(axis=1).mean_axes([-1, 0]),
+      xs[0].log_softmax(axis=-3).sum_axes([2, 1], keepdim=true),
+    ]
+  })
+  let x = @tensail.arange(30).scale(0.1).reshape([2, 3, 5]).flip(1)
+  let first = x.softmax(axis=1).mean_axes([-1, 0])
+  let second = x.log_softmax(axis=-3).sum_axes([2, 1], keepdim=true)
+  let ys = p.run([x])
+  assert_close(ys[0], first.to_array())
+  assert_close(ys[1], second.to_array())
+  if @tensail.metal_metrics() is Some(_) {
+    let gpu = p.metal().run([x.to_metal()])
+    assert_close(gpu[0].download(), first.to_array())
+    assert_close(gpu[1].download(), second.to_array())
+  }
+}

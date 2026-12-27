@@ -4,7 +4,7 @@
 /// Search by object identity, never by buffer (two views may share storage).
 priv struct Recorder {
   graph : Graph
-  values : Array[(Tensor, Expr)]
+  samples : Array[Tensor]
   mut error : String?
 }
 
@@ -13,13 +13,21 @@ let recording : @ref.Ref[Recorder?] = @ref.Ref(None)
 
 ///|
 fn Recorder::find(self : Recorder, value : Tensor) -> Expr? {
-  for i = self.values.length() - 1; i >= 0; i = i - 1 {
-    let (x, expr) = self.values[i]
-    if physical_equal(value, x) {
-      return Some(expr)
+  if value.trace is Some(expr) && physical_equal(self.graph, expr.graph) {
+    return Some(expr)
+  }
+  // Only a closure over original samples (not a positional argument)
+  // needs this scan. Tied storage alone never establishes identity.
+  let mut found : Expr? = None
+  for i, sample in self.samples {
+    if physical_equal(value, sample) {
+      if found is Some(_) {
+        return None
+      }
+      found = Some({ graph: self.graph, id: self.graph.inputs[i], })
     }
   }
-  None
+  found
 }
 
 ///|
@@ -47,9 +55,10 @@ fn Recorder::eager(
 }
 
 ///|
-fn Recorder::save(self : Recorder, value : Tensor, expr : Expr) -> Tensor {
-  self.values.push((value, expr))
-  value
+fn recorded(value : Tensor, expr : Expr) -> Tensor {
+  // Reverse edges belong to the replay. Recording the forward must not
+  // retain an eager tape or change the user's leaf.
+  { ..value, node: None, trace: Some(expr), }
 }
 
 ///|
@@ -60,7 +69,7 @@ fn Tensor::observed(
   apply : (Expr) -> Expr,
 ) -> Tensor {
   if recording.val is Some(r) && r.find(input) is Some(x) {
-    return r.save(self, apply(x))
+    return recorded(self, apply(x))
   }
   self
 }
@@ -94,21 +103,12 @@ pub fn capture(
 ) -> Plan raise TensorError {
   capture_forbidden("nested graph capture")
   let graph = Graph()
-  let r : Recorder = { graph, values: [], error: None, }
+  let r : Recorder = { graph, samples: samples.to_owned(), error: None, }
   let args = Array::makei(samples.length(), i => {
     let sample = samples[i]
     check_dtype(samples[0], sample)
     let x = graph.input(sample.layout.shape)
-    let mut unique = true
-    for j, other in samples {
-      if i != j && physical_equal(other, sample) {
-        unique = false
-        break
-      }
-    }
-    // Duplicate arguments must remain independently bindable at replay.
-    let arg = if unique { sample } else { { ..sample, node: sample.node, } }
-    r.save(arg, x)
+    recorded(sample, x)
   })
   recording.val = Some(r)
   defer {

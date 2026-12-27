@@ -69,6 +69,12 @@ fn[A : Real, B : Real] convert_run(
 ///|
 /// Return the same tensor when already row-major, otherwise pack logical values.
 pub fn Tensor::contiguous(self : Tensor) -> Tensor {
+  let value = self.make_contiguous()
+  value.observed(self, x => x.graph.record(Contiguous, [x.id], x.dims()))
+}
+
+///|
+fn Tensor::make_contiguous(self : Tensor) -> Tensor {
   if self.layout.contiguous {
     return self
   }
@@ -77,13 +83,13 @@ pub fn Tensor::contiguous(self : Tensor) -> Tensor {
     self.layout.shape,
   )
   copy_into(self, result.buf, result.layout)
-  let out = { ..result, node: self.node, }
-  out.observed(self, x => x)
+  { ..result, node: self.node, }
 }
 
 ///|
 /// Convert storage precision. Backward converts gradients to the input precision.
 pub fn Tensor::cast(self : Tensor, dtype : DType) -> Tensor {
+  capture_barrier("apply mixed precision to the plan after capture")
   let old = self.buf.dtype()
   if old == dtype {
     return self
@@ -98,7 +104,7 @@ pub fn Tensor::cast(self : Tensor, dtype : DType) -> Tensor {
 
 ///|
 fn Tensor::as_view(self : Tensor, layout : Layout) -> Tensor {
-  { buf: self.buf, layout, node: None, }
+  { buf: self.buf, layout, node: None, trace: None, }
 }
 
 ///|
@@ -113,12 +119,13 @@ fn Tensor::do_reshape(
   }
   let result = match self.layout.reshape_view(shape) {
     Some(layout) => self.as_view(layout)
-    None if copy => self.contiguous().as_view(Layout::dense(shape))
+    None if copy => self.make_contiguous().as_view(Layout::dense(shape))
     None => raise ShapeError("view crosses a stride discontinuity, use reshape")
   }
   let out = result.with_parent(self, g => g.reshape(old))
   if recording.val is Some(r) {
-    return r.save(out, r.require(self).reshape(shape))
+    let x = r.require(self)
+    return recorded(out, r.graph.record(Reshape(copy~), [x.id], shape))
   }
   out
 }
@@ -229,7 +236,7 @@ pub fn Tensor::transpose(
   let result = self.as_view(Layout::view(shape, strides, self.layout.offset))
   let out = result.with_parent(self, g => g.transpose(i, j))
   if recording.val is Some(r) {
-    return r.save(out, r.require(self).transpose(i, j))
+    return recorded(out, r.require(self).transpose(i, j))
   }
   out
 }
@@ -334,7 +341,7 @@ pub fn Tensor::broadcast_to(
   let layout = self.layout.expand(shape.to_owned())
   let out = self.as_view(layout).with_parent(self, g => g.sum_to(old))
   if recording.val is Some(r) {
-    return r.save(out, r.require(self).broadcast_to(shape))
+    return recorded(out, r.require(self).broadcast_to(shape))
   }
   out
 }

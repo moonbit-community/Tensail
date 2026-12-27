@@ -297,7 +297,8 @@ pub fn Plan::metal(
     let dest = schedule.slots[step.result]
     let overwrite = slots.search(dest)
     let shader = match node.op {
-      Input | Reshape | Detach => abort("non-executable step in Metal schedule")
+      Input | Reshape(_) | Detach | Contiguous =>
+        abort("non-executable step in Metal schedule")
       Fill(_) | Expand | Map(_) | Zip(_) =>
         step.map_shader(self, size, overwrite?)
       Pack(kind) => kind.pack_shader(size)

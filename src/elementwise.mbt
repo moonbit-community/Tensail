@@ -183,7 +183,7 @@ fn Tensor::binary(
 ) -> Tensor raise TensorError {
   if recording.val is Some(r) {
     let expr = r.require(self).zip(r.require(other), op)
-    return r.save(r.eager(() => self.binary(other, op)), expr)
+    return recorded(r.eager(() => self.binary(other, op)), expr)
   }
   let shape = if self.layout.shape == other.layout.shape {
     self.layout.shape

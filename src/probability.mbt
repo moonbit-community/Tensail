@@ -45,12 +45,15 @@ fn Tensor::normalize(
     return self
   }
   if recording.val is Some(r) {
-    guard !(kind is Masked) && a == self.rank().max(1) - 1 else {
-      raise CaptureError("capture supports unmasked last-axis softmax")
+    guard !(kind is Masked) else {
+      raise CaptureError("capture requires an unmasked softmax")
     }
-    let x = r.require(self)
+    let swap = a != self.rank().max(1) - 1
+    let input = r.require(self)
+    let x = if swap { input.transpose(a, -1) } else { input }
     let y = if kind is LogProbabilities { x.log_softmax() } else { x.softmax() }
-    return r.save(r.eager(() => self.normalize(axis, kind)), y)
+    let expr = if swap { y.transpose(a, -1) } else { y }
+    return recorded(r.eager(() => self.normalize(axis, kind)), expr)
   }
   if self.buf is Compact(fmt, _) {
     return self.cast(F32).normalize(a, kind).cast(fmt.dtype())

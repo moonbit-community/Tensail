@@ -93,6 +93,13 @@ fn Tensor::normalize_suffix(
   center : Bool,
   adjoint? : Tensor,
 ) -> Tensor raise TensorError {
+  if recording.val is Some(r) && adjoint is None {
+    let expr = r.require(self).normalize(normalized_shape, eps, center)
+    return recorded(
+      r.eager(() => self.normalize_suffix(normalized_shape, eps, center)),
+      expr,
+    )
+  }
   let shape = self.layout.shape
   let width = normalized_width(shape, normalized_shape, eps)
   let rows = self.numel() / width
@@ -150,11 +157,7 @@ pub fn Tensor::layer_norm(
   normalized_shape : ArrayView[Int32],
   eps~ : Double = 1.0e-5,
 ) -> Tensor raise TensorError {
-  let out = self.normalize_suffix(normalized_shape, eps, true)
-  if recording.val is Some(r) {
-    return r.save(out, r.require(self).normalize(normalized_shape, eps, true))
-  }
-  out
+  self.normalize_suffix(normalized_shape, eps, true)
 }
 
 ///|
@@ -164,9 +167,5 @@ pub fn Tensor::rms_norm(
   normalized_shape : ArrayView[Int32],
   eps~ : Double = 1.0e-6,
 ) -> Tensor raise TensorError {
-  let out = self.normalize_suffix(normalized_shape, eps, false)
-  if recording.val is Some(r) {
-    return r.save(out, r.require(self).normalize(normalized_shape, eps, false))
-  }
-  out
+  self.normalize_suffix(normalized_shape, eps, false)
 }

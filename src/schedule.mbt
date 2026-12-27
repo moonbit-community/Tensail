@@ -35,6 +35,11 @@ priv struct Step {
 const MAX_STEP_OPS : Int32 = 15
 
 ///|
+fn Operation::device_alias(self : Operation) -> Bool {
+  self is (Reshape(_) | Detach | Contiguous)
+}
+
+///|
 fn Operation::is_map(self : Operation) -> Bool {
   match self {
     Map(_) | Zip(_) | Expand | Fill(_) | Detach => true
@@ -51,7 +56,7 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
       continue
     }
     let node = self.nodes[i]
-    if node.op is Reshape || node.op is Detach {
+    if node.op.device_alias() {
       continue
     }
     if fuse &&
@@ -189,7 +194,7 @@ fn Plan::owners(self : Plan) -> Array[Int32] {
   // owner, including chains retained as outputs.
   let owners = Array::makei(self.nodes.length(), i => i)
   for i, node in self.nodes {
-    if node.op is Reshape || node.op is Detach {
+    if node.op.device_alias() {
       owners[i] = owners[node.args[0]]
     }
   }

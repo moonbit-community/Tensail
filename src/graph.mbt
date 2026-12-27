@@ -24,7 +24,8 @@ priv struct Instruction {
 priv enum Operation {
   Input
   Fill(Double)
-  Reshape
+  Reshape(copy~ : Bool)
+  Contiguous
   Detach
   Expand
   Permute(Array[Int32])
@@ -325,7 +326,7 @@ pub fn Expr::reshape(
     let value : Expr = { graph: self.graph, id: node.args[0], }
     return value.reshape(dims).pack(kind)
   }
-  self.graph.record(Reshape, [self.id], dims)
+  self.graph.record(Reshape(copy=true), [self.id], dims)
 }
 
 ///|

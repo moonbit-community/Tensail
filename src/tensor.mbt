@@ -52,6 +52,9 @@ struct Tensor {
   buf : Buffer
   layout : Layout
   node : Node?
+  // Intermediate values carry their own provenance while capturing. The
+  // graph holds no back-reference, so dead activations can be reclaimed.
+  trace : Expr?
 }
 
 ///|
@@ -63,6 +66,7 @@ fn dense(
   {
     buf,
     layout: Layout::dense(shape),
+    trace: None,
     node: if requires_grad {
       Some(new_node([]))
     } else {
@@ -119,7 +123,7 @@ pub fn scalar(
 ) -> Tensor {
   let t = dense(Buffer::filled(1, value, dtype), [], requires_grad~)
   if recording.val is Some(r) && !requires_grad {
-    return r.save(t, r.graph.record(Fill(value), [], []))
+    return recorded(t, r.graph.record(Fill(value), [], []))
   }
   t
 }
