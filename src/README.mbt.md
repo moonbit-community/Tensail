@@ -43,6 +43,13 @@ test "views keep their base allocation" {
 ## Precision, broadcasting and micro-batches
 
 The default storage type is `F32`. Choose `dtype=F64` for wider storage.
+`F16` (IEEE binary16) and `BF16` use two bytes per element. Compact eager
+products widen their operands and round the output back to its storage
+dtype. A mixed plan can retain Float32 outputs.
+When upgrading exhaustive matches, include the new `DType` cases `F16`
+and `BF16` and the new `TensorError` case `CaptureError`. The default
+storage format remains `F32`.
+
 Operands of a binary operation must agree in precision. Use `cast` to
 convert explicitly. Broadcast axes align from the right. Backward sums
 the contributions along expanded dimensions.
@@ -110,9 +117,9 @@ test "reuse a lower triangular factor" {
 ## Fixed-shape programs
 
 Use `Graph` to record repeated work explicitly. Inputs keep their declaration
-order. `compile` takes a snapshot with the requested output order. The same
-plan accepts all F32 or all F64 inputs on the host. `metal_summary()` works
-on every target. A device is needed only for the last block of this example.
+order. `compile` takes a snapshot with the requested output order. An ordinary
+plan accepts inputs of one common floating type on the host.
+`metal_summary()` works on every target. A device is needed only for the last block of this example.
 
 ```mbt check
 ///|
@@ -178,3 +185,87 @@ test "compose two first-order updates into one plan" {
 loops, reuse a compiled block of a few iterations. `Expr.detach()` stops
 gradients through a branch without copying its device storage. A
 non-scalar objective needs a matching `seed` in `g.gradients`.
+
+## Capture and dynamic shapes
+
+`capture(samples, forward)` records the operations of one synchronous
+forward and returns a fixed-shape `Plan`. Use `DynamicPlan::capture` to
+repeat this process only on a new shape signature. `Fixed` fixes one axis,
+`Symbol` binds a nonnegative size and `Bounded` adds inclusive limits.
+A name shared by two axes enforces equality. The default cache capacity
+is eight signatures with least-recently-used eviction.
+
+```mbt check
+///|
+test "capture a projection with changing batch sizes" {
+  let project = @tensail.DynamicPlan::capture(
+    [[Bounded("B", 1, 128), Fixed(3)], [Fixed(2), Fixed(3)]],
+    xs => [xs[0].linear(xs[1]).relu()],
+  ).autocast(F16)
+  let w = @tensail.ones([2, 3])
+  for batch in [2, 5, 2] {
+    let x = @tensail.ones([batch, 3])
+    let y = project.run([x, w])[0]
+    assert_eq(y.shape(), [batch, 2])
+    assert_eq(y.dtype(), F32)
+    assert_eq(y.at([0, 0]), 3.0)
+  }
+  assert_eq(project.stats().misses, 2L)
+  assert_eq(project.stats().hits, 1L)
+  if @tensail.metal_metrics() is Some(_) {
+    let executable = project.metal([[2, 3], [2, 3]], compact=[1])
+    let x = @tensail.ones([2, 3]).to_metal()
+    let weight = w.cast(executable.input_dtypes()[1]).to_metal()
+    assert_eq(executable.run([x, weight])[0].download().at([0, 0]), 3.0)
+  }
+}
+```
+
+Supply every changing tensor as an argument. The callback must be pure.
+The constructors `scalar`, `full`, `zeros` and `ones` record uniform constants.
+Use the sample dtype for these constants (F32 for a graph with no inputs).
+When rebinding a plan to a new precision, constants follow the inputs.
+Pass trainable values as arguments so they keep their identity.
+Branching on input dimensions works because the full signature is checked
+on every reuse. Reading tensor data, dtype, strides or tracking status,
+explicit casts, training dropout and unsupported dependencies can cause
+`CaptureError`. Ordinary host effects and mutable closure state cannot be
+tracked or rolled back. For stochastic layers, supply externally sampled
+tensors as explicit arguments. The recorder holds one synchronous scope
+per runtime and rejects nested capture.
+
+`prepare` performs an eager trace on the first visit to a signature. It
+allows device pipelines to be compiled before timing a loop. For a purely
+symbolic builder with no sample execution, call `DynamicPlan` directly.
+
+```mbt check
+///|
+test "resolve and differentiate a symbolic batch without sample tensors" {
+  let mse = @tensail.DynamicPlan(
+    [[Symbol("n"), Fixed(4)], [Symbol("n"), Fixed(4)]],
+    (_, xs) => [xs[0].sub(xs[1]).square().mean()],
+  ).with_gradients([0])
+  let snapshot = mse.specialize([[8, 4], [8, 4]])
+  assert_eq(snapshot.output_shapes(), [[], [8, 4]])
+  mse.clear_cache()
+  let ys = snapshot.run([@tensail.ones([8, 4]), @tensail.zeros([8, 4])])
+  assert_eq(ys[1].at([0, 0]), 0.0625)
+}
+```
+
+## Precision policy
+
+`plan.autocast(F16)` and `plan.autocast(BF16)` round matrix operands and
+use Float32 inputs, accumulation and results. Bias, residuals, reductions
+and normalization stay wide. The original plan is unchanged. A compact
+tensor created with `x.cast(BF16)` instead changes its physical storage.
+
+- `plan.autocast(F16).with_gradients([0])` differentiates the rounded forward
+  with a straight-through derivative for rounding. The incoming cotangent
+  stays wide. The opposite operand retains its rounded forward value.
+- `plan.with_gradients([0]).autocast(F16)` also rounds operands of backward
+  matrix products. Gradients are appended in the requested input order.
+  See the [training example](optim/README.mbt.md#mixed-precision-training).
+- For a manual seed, pass `seed=true` on a fixed plan or a seed shape
+  contract on a dynamic plan. The seed is always the last positional input
+  and must match the differentiated output exactly.

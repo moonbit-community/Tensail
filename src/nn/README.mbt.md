@@ -44,6 +44,10 @@ Use batch-first `[batch, tokens, width]` inputs for `SelfAttention`.
 A key mask broadcasts to `[batch, heads, queries, keys]`. True means allowed.
 The functional `scaled_dot_product_attention` also accepts separate query,
 key and value tensors. Its arguments already have a head axis when needed.
+Deterministic causal attention can be captured without a separate mask.
+For rectangular scores, `scores.causal_softmax()` aligns the first query
+with the first key. If the queries are the final positions of a longer
+sequence, use `scores.causal_softmax(diagonal=keys-queries)`.
 
 ```mbt check
 ///|
@@ -64,3 +68,43 @@ test "a sequence with one padding token" {
 A key mask suppresses attention **to** padded positions. Mask padded query
 positions separately in your objective. The attention core produces zeros
 for an empty set of keys. An output projection may still add bias.
+
+## Capture a module
+
+`compile` fixes the mode and parameter order. It defaults to `Eval`.
+Each shape is captured when first seen by `prepare` or `forward`.
+Parameters stay live across updates. Tied leaves are reused and the
+cached plan never contains their values.
+
+```mbt check
+///|
+test "compile deterministic layers with a dynamic batch" {
+  let net = @nn.Sequential([
+    @nn.Linear(4, 8, rng=@tensail.generator(5UL)),
+    @nn.SiLU,
+    @nn.LayerNorm([8]),
+  ])
+  let model = @nn.compile(net, [Symbol("batch"), Fixed(4)], autocast=BF16)
+  let x = @tensail.ones([3, 4])
+  let y = model.forward(x)
+  assert_eq(y.shape(), [3, 8])
+  assert_false(y.requires_grad())
+  if @tensail.metal_metrics() is Some(_) {
+    let device = model.forward_metal(x.to_metal())
+    assert_eq(device.shape(), y.shape())
+  }
+  assert_eq(model.stats().misses, 1L)
+}
+```
+
+Use `mode=Train` for eager gradients through the compiled host plan.
+A fixed snapshot from `prepare(x)` consumes the data followed by parameters
+in `net.parameters()` order. For a training VJP use `with_gradients` on
+the snapshot or capture a loss function. Dropout with a nonzero probability
+in training mode, arbitrary masks, embeddings and convolutions are outside
+the current capture subset. Execute those sections eagerly.
+
+`forward_metal` is for evaluation on prepared shapes. On a compatible
+plugin, eligible weights upload directly in the requested compact format.
+Repeated calls reuse the immutable copies until a parameter changes,
+the required input format changes or `clear_cache()` is called.

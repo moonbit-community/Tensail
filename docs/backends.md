@@ -37,8 +37,8 @@ make unexpected fallback fail the test.
 
 ## Optional Metal on macOS
 
-The plugin offers two Float32 paths. Eager matrix products can offload
-synchronously. A compiled plan can keep data on the GPU and execute several
+Eager Float32 matrix products can offload synchronously. A compiled plan
+can keep Float32 and compact operands on the GPU and execute several
 operations per submission. Build all Objective-C sources from the repository
 root using the macOS SDK. The plugin is separate from the MoonBit build.
 It compiles graph shaders at runtime through Metal.
@@ -60,8 +60,11 @@ TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
 
 ### Eager GEMM
 
-For ordinary tensors a matrix product is eligible when **each** of M, N and K is at least
-`TENSAIL_METAL_MIN_DIM` (default 3072). A batched product is considered
+For ordinary tensors a matrix product is eligible when **each** of M, N and K
+is divisible by 32 and at least `TENSAIL_METAL_MIN_DIM` (default 3072).
+Other shapes use CPU BLAS. [Metal validation](precision-benchmarks.zh-CN.md)
+caught MPS reading past the last row or column on partial tiles, even
+with the recommended row pitch. A batched product is considered
 one matrix at a time. A product in backward can also qualify.
 Small policy networks, Float64 computations and other operations remain on
 the CPU. No GPU driver or plugin is needed to run any example.
@@ -90,7 +93,7 @@ and the [design and source study](gpu.zh-CN.md).
 
 1. Check `@tensail.metal_metrics()`. It returns `None` on unsupported targets,
    when the plugin is absent and for older GEMM-only plugins.
-2. Upload each F32 input with `tensor.to_metal()`. A strided input is packed
+2. Upload inputs with `tensor.to_metal()`. Plans default to F32. A strided input is packed
    in logical order. A tracked input raises `GradientError`. Use `detach()`
    to end eager tracking intentionally. Record `graph.gradients(...)` before
    compilation to execute a first-order backward pass on the GPU.
@@ -113,7 +116,7 @@ operators. Buffer reuse and compound operations such as Softmax remain active.
 | --- | --- |
 | `operations` | Reachable graph instructions, including metadata operations |
 | `steps` | Encoded MPS operations and compute dispatches. One MPS call can issue several hardware kernels |
-| `intermediate_bytes` | Sum of logical F32 intermediate writes, including reduction partials. Repeated writes to the same slot count separately |
+| `intermediate_bytes` | Sum of planned intermediate writes in four-byte words, including rounded-up half buffers and reduction partials, reported in bytes. Repeated writes to the same slot count separately |
 | `scratch_slots`, `scratch_bytes` | Planned temporary slots and their requested capacities, excluding inputs, outputs, pool slack and driver allocations |
 | `allocations`, `reuses`, `cached_bytes` | Process-wide buffer allocations, pool hits and currently idle capacity, shared with eager GEMM |
 | `uploaded_bytes`, `downloaded_bytes`, `submissions`, `completed`, `failed`, `steps` | Graph-only transfer and command counters. Take deltas around the workload and wait for all jobs |
@@ -124,6 +127,49 @@ smallest fit within 25% slack. Idle contents are
 `@tensail.trim_metal_cache()` releases idle buffers, leaving user-held and
 in-flight values valid. A later completion may return more buffers. The
 pipeline cache and live allocations are separate.
+
+### Compact operands and dynamic plans
+
+`plan.autocast(F16)` and `plan.autocast(BF16)` share rounded operands of
+matrix products. The public result is F32. The device pipeline uses
+half-sized operand buffers. Its measured performance depends on shape,
+device and whether packing happens in every submission.
+
+- `@tensail.metal_compact_available()` reports the optional precision
+  extension. With that extension, a host F16 or BF16 tensor can be uploaded
+  directly. Downloads preserve the bit pattern. F64 requires a host cast.
+- Request compact bindings with `plan.metal(compact=[1])` for a weight at
+  input 1. Inspect `device_plan.input_dtypes()` and cast each host input
+  to its required format before upload. The compiler keeps an input wide
+  when any consumer needs the original, when it is returned directly, or
+  when the plugin lacks support. A mismatched binding raises `DTypeError`.
+- `device_plan.summary()` describes the actual compiled schedule with
+  eligible packing steps removed. `plan.metal_summary()` assumes ordinary
+  F32 bindings and works without a device. Shapes, dtype and step counts
+  do not imply a speedup. See [measurements](precision-benchmarks.zh-CN.md).
+- Resident F32 products can use MPS for compatible batches when all three
+  dimensions are multiples of 32 after any batch folding. All other shapes
+  stay on the GPU. On compatible Apple GPUs running macOS 14 or newer the
+  extension uses SIMD-group matrix instructions for matching operand types
+  with at least 32 rows and columns and a positive inner dimension. The
+  kernel handles partial tiles and uses Float32 accumulators. The general
+  tiled kernel covers smaller matrices, different operand formats and
+  older devices. The original graph plugin accepts F32 bindings and uses
+  shader packing.
+- A short `softmax(Q Kᵀ) V` can run in one dispatch, including causal
+  masking, query or score scaling, and operand rounding. This needs
+  identical batch shapes, head width 32, 64 or 128, up to eight queries
+  per batch (64 total) and 1–2048 keys. If a score or probability has
+  another reader, the schedule keeps it. See the [fusion tests](../src/attention_fusion_test.mbt).
+- `DynamicPlan.metal(shapes)` reuses a compiled specialization. For an
+  automatically captured program, call `prepare(samples)` or `run(samples)`
+  first for each new shape. A symbolic builder can compile from shapes
+  alone. Eviction drops the cache reference without cancelling live jobs.
+  See [capture examples](../src/README.mbt.md#capture-and-dynamic-shapes).
+
+This is framework-level tracing. The Metal runtime encodes a fresh command
+buffer on each nonempty submission. CUDA execution and hardware CUDA Graph
+capture have not been implemented.
 
 ### Verification
 

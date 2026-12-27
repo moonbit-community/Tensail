@@ -1,6 +1,6 @@
 # Tensail 的计算图、Metal 后端与内存复用
 
-固定形状反复执行，且中间数据可以常驻设备时，先编译一个 `Plan`，再用 `plan.metal()` 创建可复用的 Float32 管线。输入只在 `to_metal()` 时上传。前向、已记录的反向和参数更新可以在同一次提交里完成。需要读取结果时再调用 `download()`。
+固定形状反复执行，且中间数据可以常驻设备时，先编译一个 `Plan`，再用 `plan.metal()` 创建可复用的设备管线。输入只在 `to_metal()` 时上传。前向、已记录的反向和参数更新可以在同一次提交里完成。需要读取结果时再调用 `download()`。
 
 一次小矩阵调用、频繁读取标量、结构随输入变化、需要 Float64 或尚未纳入图的算子，都可以直接用原有的 `Tensor`。同一张图也能通过 `plan.run(...)` 在所有支持的目标执行。这条路径可用于开发、验证和小批量计算。
 
@@ -14,7 +14,7 @@
 
 - **提交与等待分开。** [MPSStream](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/mps/MPSStream.mm#L127-L183) 区分提交、等待、按压力决定是否提交等行为。[MPS 分配器](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/mps/MPSAllocator.mm#L909-L925) 还要处理设备访问与随后 CPU 写入之间的竞争。[CUDA 缓存分配器](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/c10/cuda/CUDACachingAllocator.cpp#L114-L141) 记录流和可复用块，跨流使用带来额外约束。Tensail 先采用单设备单队列，每次提交一个完整计划，调用者在 `run` 或 `wait` 选择同步点。
 - **看内存访问与存活区间。** Inductor 的[融合评分](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/_inductor/scheduler.py#L12618-L12642)考虑共享内存依赖，也有按估算峰值[拒绝融合的路径](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/_inductor/scheduler.py#L9186-L9205)。它从[图输出开始反推最后使用位置](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/_inductor/scheduler.py#L12928-L12942)，[TemporalSplit](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/_inductor/codegen/memory_planning.py#L259-L295)允许存活期互斥的分配共享空间。Tensail 只在所有消费边都能归到同一组时消掉中间值。编排好实际步骤以后，再按底层存储的最后一次读取安排复用。
-- **前后向一起看。** [AOTAutograd 的联合图捕获](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/_functorch/_aot_autograd/graph_capture.py#L1-L35)提供了一个有用的切入点。Tensail 在 MoonBit 里显式记录一阶向量雅可比积，只有请求的路径会生成梯度节点。动态控制流仍由普通 MoonBit 代码处理。当前没有动态形状守卫、代价模型搜索或通用重计算分区器。
+- **前后向一起看。** [AOTAutograd 的联合图捕获](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/_functorch/_aot_autograd/graph_capture.py#L1-L35)提供了一个有用的切入点。Tensail 在 MoonBit 里显式记录一阶向量雅可比积，只有请求的路径会生成梯度节点。动态控制流仍由普通 MoonBit 代码处理。[动态形状守卫](execution.zh-CN.md)允许同一函数复用多份具体图。当前没有代价模型搜索或通用重计算分区器。
 
 ### Burn 与 CubeCL
 
@@ -65,12 +65,12 @@ flowchart TD
 | 逐元素与广播 | [生成 MSL](../src/metal_shader.mbt)，把广播坐标、标量常量、算术和激活编入同一函数。用 Float32 的位模式传递常量 | 形状变化需要不同索引、超出规模或还有别的读者。常量和简单标量运算可跨广播 |
 | 归约 | [行内 SIMD 归约](../src/metal_reduce.mbt)。内层步幅至少 8 且宽度至少 32 的跨行求和按 32×8 分块。长行且输出较少时分两次派发，共享至多 1024 个部分和 | 空归约单独写零或 NaN。第二次派发按原长度除，不能对不同长度的分块均值再平均 |
 | Softmax、LogSoftmax、LayerNorm 和 RMSNorm | 每组一个行操作，允许融合前后的逐元素变换。每个线程最多保存 16 个局部元素，较宽时借用待写输出 | 普通 Softmax 限最后一轴。归一化覆盖非空尾部形状，反向使用独立内核 |
-| 矩阵乘法 | [MPSMatrixMultiplication](https://developer.apple.com/documentation/metalperformanceshaders/mpsmatrixmultiplication) 处理等批次矩阵。右侧共享且左侧无需转置时可把批次折叠到行数 | 两侧批次独立广播时用[分块着色器](../src/metal_matmul.mbt)，每块 16×16。内维为零直接填零 |
-| 短查询注意力 | [识别](../src/metal_attention.mbt) `q.matmul(k, transpose_b=true).scale(s).softmax().matmul(v)`，每个查询使用一个线程组，分数行最多占 8 KiB 线程组内存 | 批次形状必须一致，Q、K、V 的头宽相等且为 32、64、128 之一。每组 1–8 个查询，总查询数至多 64，键数 1–2048。中间值被反向或额外输出读取时仍保留原算子 |
+| 矩阵乘法 | [MPSMatrixMultiplication](https://developer.apple.com/documentation/metalperformanceshaders/mpsmatrixmultiplication) 处理三个维度均为 32 的倍数的等批次 F32 矩阵。右侧共享且左侧无需转置时可先把批次折叠到行数 | 其余情况用[分块着色器](../src/metal_matmul.mbt)，满足设备和尺寸条件时使用 32×32 SIMD 块，否则使用 16×16 通用块。内维为零直接填零 |
+| 短查询注意力 | [识别](../src/metal_attention.mbt) `softmax(Q Kᵀ) V`，允许缩放 Q 或分数、因果归一化和两次矩阵乘法的精度转换。每个查询使用一个线程组 | 批次形状必须一致，Q、K、V 的头宽相等且为 32、64、128 之一。每组 1–8 个查询，总查询数至多 64，键数 1–2048。中间值被反向或额外输出读取时仍保留原算子 |
 
-短查询内核的每个线程组先保存分数，再读取每个权重并累加对应的值向量。所有线程完成读取后，通过一次线程组屏障把分数区交给向量归约使用。最长一行的工作区为 8 KiB，加上最多 2 KiB 的归约暂存，合计 10 KiB。编译时同时检查管线的[静态线程组内存](https://developer.apple.com/documentation/metal/mtlcomputepipelinestate/staticthreadgroupmemorylength)与[设备上限](https://developer.apple.com/documentation/metal/mtldevice/maxthreadgroupmemorylength)，超过限制就返回 `DeviceError`。
+短查询内核的每个线程组先保存分数，再读取每个权重并累加对应的值向量。所有线程完成读取后，通过一次线程组屏障把分数区交给向量归约使用。最长一行的工作区为 8 KiB，加上最多 1 KiB 的归约暂存和 512 字节的查询向量，合计最多 9.5 KiB。编译时同时检查管线的[静态线程组内存](https://developer.apple.com/documentation/metal/mtlcomputepipelinestate/staticthreadgroupmemorylength)与[设备上限](https://developer.apple.com/documentation/metal/mtldevice/maxthreadgroupmemorylength)，超过限制就返回 `DeviceError`。
 
-通用 MPS 路径保留矩阵乘法边界。短查询优化只覆盖上表中的精确表达式。带掩码、因果约束、dropout 的 [`nn` 注意力](../src/nn/attention.mbt)维持原有行为。设备内核没有把任意用户函数翻译成着色器，也没有隐式捕获 `nn.Module`。
+[混合精度](execution.zh-CN.md)下，缩放后的 Q 在组内按策略舍入一次，概率归一化后再舍入，并以 Float32 累加输出。查询缩放若有其他读者就单独执行。预打包的 K 和 V 可直接读取。点积按与分步乘法一致的顺序逐项累加，避免概率因归约树变化跨过精度中点。参见[数值和存储对照](precision-benchmarks.zh-CN.md)。`nn.compile` 可以捕获确定性的普通和因果自注意力。因果条件在 softmax 内应用，无需上传三角矩阵。任意布尔掩码和有随机性的训练期 dropout 仍使用即时执行。
 
 [主机计划](../src/cpu_chain.mbt)对未跟踪输入另用一个简单规则。至少 512 个元素、前一结果只有一个用户、下一项沿左操作数接续且形状相同的算术链，按连续的逻辑区段处理。两个写入区域交替使用，一边是最终数组，一边最多 2048 个元素，F32 为 8 KiB，F64 为 16 KiB。广播、偏移和负步长都按已有布局解释。与就地覆盖同一数组的实验相比，分离读写区域有利于本机编译器向量化。macOS Native 的平滑激活也借助[分块 vForce 调用](../src/cpu_native.mbt)，其余目标保留 MoonBit 实现。
 
@@ -92,8 +92,8 @@ flowchart TD
 
 ## 正确性边界
 
-Metal 图限定稠密 Float32，主机上的 F64、掩码、索引和完整 `nn` 接口仍有独立价值。传入跟踪中的主机张量会得到 `GradientError`。若需要训练，请在图中记录 `gradients`，或保留主机上的即时求导。下载得到新的未跟踪张量。
+Metal 图默认使用稠密 Float32，[混合精度计划](execution.zh-CN.md)允许紧凑的矩阵操作数，主机上的 F64、掩码、索引和完整 `nn` 接口仍有独立价值。传入跟踪中的主机张量会得到 `GradientError`。若需要训练，请在图中记录 `gradients`，或保留主机上的即时求导。下载得到新的未跟踪张量。
 
-GPU 的常量、并行归约、归一化和矩阵乘法使用 Float32。主机的部分统计量用 Double 累加。即使使用 [Metal 安全数学模式](https://developer.apple.com/documentation/metal/mtlmathmode/safe)，求和次序、乘加舍入、非正规数和初等函数也可能有差异，不承诺按位一致。LayerNorm 先平移样本再求均值，避免大公共偏移吞掉微小波动。发现平方和非有限时，从原始输入按精确的二次幂缩放后重新计算，连同 epsilon 和反向缩放一起修正。该补救只用于归一化，普通求和、乘法及未缩放的注意力分数仍可能溢出。
+GPU 的常量、并行归约、归一化和矩阵乘法累加使用 Float32。主机的部分统计量用 Double 累加。即使使用 [Metal 安全数学模式](https://developer.apple.com/documentation/metal/mtlmathmode/safe)，求和次序、乘加舍入、非正规数和初等函数也可能有差异，不承诺按位一致。LayerNorm 先平移样本再求均值，避免大公共偏移吞掉微小波动。发现平方和非有限时，从原始输入按精确的二次幂缩放后重新计算，连同 epsilon 和反向缩放一起修正。该补救只用于归一化，普通求和、乘法及未缩放的注意力分数仍可能溢出。
 
 [图测试](../src/graph_test.mbt)检查所有权、快照、深图、视图和主机分块。[梯度测试](../src/graph_grad_test.mbt)检查 Float64 即时求导、有限差分、共享路径与多步参数更新。[设备测试](../src/metal_test.mbt)分别执行融合与非融合计划，检查异步提前释放、反序取回、空张量、长行、溢出和缓存计数。普通 CI 在缺少设备时会跳过设备相关分支。确认真实 GPU 路径请使用[强制测试命令](backends.md)。

@@ -3,9 +3,10 @@
 [![CI](https://github.com/moonbit-community/Tensail/actions/workflows/ci.yml/badge.svg)](https://github.com/moonbit-community/Tensail/actions/workflows/ci.yml) · [MIT](LICENSE) · [简体中文](README.zh-CN.md)
 
 Tensail is a dense tensor and training library for MoonBit. It supports
-strided F32 and F64 tensors, first-order reverse-mode differentiation,
+strided F16, BF16, F32 and F64 tensors, first-order reverse-mode differentiation,
 neural network layers, policy distributions and checkpointable optimizers.
-Fixed-shape plans run on the host and can compile to Metal on macOS.
+Capture ordinary tensor functions or build explicit graphs. Reusable plans
+run on the host and can compile to Metal on macOS.
 The MoonBit module depends only on core.
 
 **[Tensor guide](src/README.mbt.md) · [Backend setup](docs/backends.md) · [Architecture and source study (中文)](docs/architecture.zh-CN.md) · [Measurements (中文)](docs/benchmarks.zh-CN.md)**
@@ -35,6 +36,32 @@ the loop and keep inputs on the device for repeated work. See the
 [executable guide](src/README.mbt.md#fixed-shape-programs) for submission,
 symbolic gradients and composing updates. The [GPU design study](docs/gpu.zh-CN.md)
 and [M4 measurements](docs/gpu-benchmarks.zh-CN.md) are available in Chinese.
+
+## Capture a forward with variable batch sizes
+
+```moonbit
+///|
+fn main {
+  let project = @tensail.DynamicPlan::capture(
+    [[Bounded("batch", 1, 128), Fixed(3)], [Fixed(2), Fixed(3)]],
+    xs => [xs[0].linear(xs[1]).relu()],
+  ).autocast(F16)
+  let w = @tensail.ones([2, 3])
+  for n in [2, 5, 2] {
+    let y = project.run([@tensail.ones([n, 3]), w])[0]
+    println(y.at([0, 0])) // 3
+  }
+  println(project.stats().misses) // 2
+}
+```
+
+The callback runs on new shapes. Each cache hit reuses a fixed plan and
+binds the current tensors. Here the operands are rounded to FP16 and the
+result stays Float32. Use [`nn.compile`](src/nn/README.mbt.md#capture-a-module)
+to rebind a module's parameters automatically. The [training guide](src/optim/README.mbt.md#mixed-precision-training)
+shows a cached forward and backward with dynamic loss scaling.
+
+[Capture, precision and CUDA source study (中文)](docs/execution.zh-CN.md) · [Performance measurements (中文)](docs/precision-benchmarks.zh-CN.md)
 
 ## Run a training example
 
@@ -137,7 +164,7 @@ why a shared input contributes twice.
 | `ZSeanYves/tensail/nn` | [Linear, convolution, pooling, embedding, normalization, attention and losses](src/nn/README.mbt.md) · [API](src/nn/pkg.generated.mbti) |
 | `ZSeanYves/tensail/optim` | [SGD, Adam, AdamW, clipping and resume](src/optim/README.mbt.md) · [API](src/optim/pkg.generated.mbti) |
 | `ZSeanYves/tensail/distributions` | [Masked categorical and reparameterized normal policies](src/distributions/README.mbt.md) · [API](src/distributions/pkg.generated.mbti) |
-| `ZSeanYves/tensail/safetensors` | [F32/F64 weight exchange](src/safetensors/README.mbt.md) · [API](src/safetensors/pkg.generated.mbti) |
+| `ZSeanYves/tensail/safetensors` | [F16/BF16/F32/F64 weight exchange](src/safetensors/README.mbt.md) · [API](src/safetensors/pkg.generated.mbti) |
 
 The guides contain executable tests. Tensors are immutable. Gradients are
 returned by `backward`, so separate passes do not share a gradient buffer.
@@ -150,13 +177,14 @@ the forward pass to obtain fresh gradients for the next step.
   supported Linux systems. `TENSAIL_BLAS=off` selects portable kernels.
   JS, Wasm and Wasm GC also use the portable implementation.
 - The optional [Metal plugin](docs/backends.md) supports synchronous offload
-  of large F32 matrix products and explicit device-resident F32 plans.
-  `Graph` covers a subset of the tensor API. It does not trace arbitrary
-  MoonBit code. Gradients, fusion and buffer reuse are [documented separately](docs/gpu.zh-CN.md).
-- This is an early API. Shapes are checked at runtime and each plan has
-  fixed input shapes. Indexing uses Int32. Sparse storage, mixed-precision
-  training, higher-order gradients, CUDA and distributed execution are outside
-  the current scope.
+  of large F32 matrix products and explicit device-resident plans. Mixed
+  plans can keep eligible FP16 or BF16 operands on the device. See the
+  [GPU design study](docs/gpu.zh-CN.md) for fusion and buffer reuse.
+- [Automatic capture](src/README.mbt.md#capture-and-dynamic-shapes) covers a
+  subset of pure tensor operations. Only shape-dependent branching is
+  supported. The cache specializes on exact shapes and has a configurable
+  size limit. Sparse storage, higher-order gradients, CUDA execution and
+  distributed execution remain outside the current scope.
 
 On one Apple M4, a 1024×4096 chain of five pointwise operations took
 **0.608 ms** on resident Metal inputs, **1.57 ms** including transfers

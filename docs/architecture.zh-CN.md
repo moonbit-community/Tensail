@@ -44,7 +44,7 @@ flowchart TD
 
 Burn 的 [Tensor](https://github.com/tracel-ai/burn/blob/d81fd7b09602a6898fd386d9c1bc5e4e453785cb/crates/burn-tensor/src/tensor/api/base.rs#L76-L88) 把秩和种类放在类型里，[BackendTypes](https://github.com/tracel-ai/burn/blob/d81fd7b09602a6898fd386d9c1bc5e4e453785cb/crates/burn-backend/src/backend/base.rs#L29-L45) 用关联类型描述设备和原语，[AutodiffBackend](https://github.com/tracel-ai/burn/blob/d81fd7b09602a6898fd386d9c1bc5e4e453785cb/crates/burn-backend/src/backend/base.rs#L688-L707) 在此之上定义可微后端。这样能在类型系统中提前发现一些错误，也需要一整套跨后端的运算契约。
 
-Tensail 把秩留在运行时。广播、负轴、动态形状和 `einsum` 共用一套验证逻辑。Float32 与 Float64 分别对应 `FixedArray[Float]` 和 `FixedArray[Double]`。内部 [Real trait](../src/elementwise.mbt) 只包含内核需要的运算，匹配存储枚举后调用具体化的泛型实现。不同精度必须显式 `cast`。整数坐标和布尔条件由 `Indices`、`Mask` 表达，不参与浮点求导。
+Tensail 把秩留在运行时。广播、负轴、动态形状和 `einsum` 共用一套验证逻辑。Float32 与 Float64 分别对应 `FixedArray[Float]` 和 `FixedArray[Double]`。F16 和 BF16 各以独立格式编码在 `FixedArray[UInt16]` 中。内部 [Real trait](../src/elementwise.mbt) 只包含内核需要的运算，匹配存储枚举后调用具体化的泛型实现。不同精度必须显式 `cast`。整数坐标和布尔条件由 `Indices`、`Mask` 表达，不参与浮点求导。
 
 代价是形状错误要在运行时处理。可能失败的运算返回带 `raise TensorError` 的类型签名。MoonBit 的标准算术运算符有固定的 trait 签名，显式的 `x.add(y).mul(z)` 允许正常传播形状或类型错误。网络层使用 [MoonBit 的开放 trait 与 trait object](https://docs.moonbitlang.com/en/latest/language/methods.html)，支持异构 `Sequential`，像多输入注意力这样的运算可以直接调用普通函数。
 
@@ -72,7 +72,7 @@ PyTorch 的 [TensorImpl](https://github.com/pytorch/pytorch/blob/46732ab04d80d52
 | MoonBit | 编译到 Native、JS、Wasm、Wasm GC 或 LLVM。按 K 方向分块，内层顺序更新输出。转置右矩阵的临时面板最多 32 行，小批次可直接做点积。 |
 | macOS Native / LLVM | [cpu.c](../src/cpu.c) 运行时加载系统 Accelerate，优先使用 LP64 新接口，兼容旧 CBLAS 符号。连续的指数、对数、正弦、余弦与 tanh 可用 vForce。 |
 | Linux Native | 支持 glibc 2.34 及以上时动态查找 `libopenblas.so.0`。检查 [OpenBLAS 配置](https://www.openmathlib.org/OpenBLAS/docs/faq/) 并拒绝 ILP64，以免整数 ABI 不匹配。Windows、缺少库或不符合以上条件时保留 MoonBit 路径。 |
-| macOS 即时 GEMM | [同步入口](../metal/sgemm.m)处理满足阈值的 F32 GEMM。MPSMatrixMultiplication 复制有效行、提交、等待成功后回写。命令失败时 CPU 重算，计数可以查询。 |
+| macOS 即时 GEMM | [同步入口](../metal/sgemm.m)处理三个维度均达到阈值且是 32 的倍数的 F32 GEMM。MPSMatrixMultiplication 复制有效行、提交、等待成功后回写。命令失败时 CPU 重算，计数可以查询。 |
 | macOS 图执行 | [图执行入口](../metal/graph.m)接收预编译步骤和驻留设备的数据。矩阵库与自定义着色器共享命令缓冲区，完成后才向调用者提供结果。图执行错误显式报告。 |
 
 [MoonBit FFI](https://docs.moonbitlang.com/en/latest/language/ffi.html) 的 `#borrow` 让原生函数在调用期间访问数组。插件不缓存 MoonBit 指针。即时 GEMM 在借用结束前回写结果。设备图先把数据上传到独立缓冲区，再由用户持有的外部对象和在途命令共同维护其寿命。[后端配置与诊断](backends.md)给出启用和确认实际执行路径的方法。
@@ -123,6 +123,6 @@ PyTorch 的 [autograd engine](https://github.com/pytorch/pytorch/blob/46732ab04d
 
 ## 当前边界与后续判断
 
-当前支持稠密实数张量与一阶反向模式。显式图支持主机重放和部分算子融合，设备驻留限定单个 Metal 设备的 Float32 数据。尚无稀疏布局、半精度混合训练、二阶梯度、CUDA 或分布式执行。索引和维度使用 Int32，实际可分配大小还受目标运行时与可用内存限制。图编号、参数变更和随机流面向单个 MoonBit 运行时。验证结果受具体工具链、硬件与内核选择影响。
+当前支持稠密实数张量与一阶反向模式。显式图支持主机重放和部分算子融合，[动态计划和混合精度](execution.zh-CN.md)支持有界形状缓存、联合前后向和带主权重的训练。设备驻留限定单个 Metal 设备，矩阵输入可以用 F16 或 BF16。尚无稀疏布局、二阶梯度、CUDA 或分布式执行。索引和维度使用 Int32，实际可分配大小还受目标运行时与可用内存限制。图编号、参数变更和随机流面向单个 MoonBit 运行时。验证结果受具体工具链、硬件与内核选择影响。
 
 选择执行方式时，先测量实际形状下的主机时间、常驻设备时间与传输时间。短查询注意力已有专用内核，长序列、带掩码的注意力和卷积列展开仍需单独评估峰值占用。
