@@ -1,0 +1,7 @@
+import {
+  "ZSeanYves/tensail" @ts,
+  "ZSeanYves/tensail/nn",
+  "ZSeanYves/tensail/optim",
+}
+
+pkgtype(kind: "executable")

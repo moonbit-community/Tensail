@@ -59,3 +59,17 @@ test "finite differences through broadcasts, aliases and strided matmul" {
     x.unsqueeze(1).matmul(rhs)
   })
 }
+
+///|
+test "normalization on a suffix of a non-contiguous input" {
+  let data = [0.2, 0.5, 0.6, 2.1, 1.7, 1.2, -0.4, 1.0, 0.0, -0.8, 1.1, -0.7]
+  gradcheck(data, [2, 2, 3], x => x.t().layer_norm([3, 2]))
+  gradcheck(data, [2, 2, 3], x => x.flip(1).rms_norm([3]))
+  let constant = @tensail.full([2, 3], 7.0, requires_grad=true)
+  let normalized = constant.layer_norm([3])
+  assert_eq(normalized.to_array(), [0, 0, 0, 0, 0, 0])
+  assert_eq(normalized.sum().backward().get(constant).to_array(), [
+    0, 0, 0, 0, 0, 0,
+  ])
+  assert_true(failure(() => constant.layer_norm([2])) is @tensail.ShapeError(_))
+}

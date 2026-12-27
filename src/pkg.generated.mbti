@@ -125,6 +125,7 @@ pub fn Tensor::is_contiguous(Self) -> Bool
 pub fn Tensor::is_finite(Self) -> Mask
 pub fn Tensor::item(Self) -> Double raise TensorError
 pub fn Tensor::l2_norm(Self) -> Self
+pub fn Tensor::layer_norm(Self, ArrayView[Int32], eps? : Double) -> Self raise TensorError
 pub fn Tensor::le(Self, Self) -> Mask raise TensorError
 pub fn Tensor::leaky_relu(Self, slope? : Double) -> Self
 pub fn Tensor::linear(Self, Self, bias? : Self) -> Self raise TensorError
@@ -158,6 +159,7 @@ pub fn Tensor::reciprocal(Self) -> Self
 pub fn Tensor::relu(Self) -> Self
 pub fn Tensor::requires_grad(Self) -> Bool
 pub fn Tensor::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Tensor::rms_norm(Self, ArrayView[Int32], eps? : Double) -> Self raise TensorError
 pub fn Tensor::rsqrt(Self) -> Self
 pub fn Tensor::scale(Self, Double) -> Self
 pub fn Tensor::scatter_add(Self, Int32, Indices, Self) -> Self raise TensorError

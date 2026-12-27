@@ -1,0 +1,120 @@
+///|
+fn close(
+  x : @tensail.Tensor,
+  values : Array[Double],
+  tol~ : Double = 1.0e-11,
+) -> Unit raise {
+  assert_eq(x.numel(), values.length())
+  for i, actual in x.to_array() {
+    assert_true(
+      (values[i] - actual).abs() < tol,
+      msg="at \{i} got \{actual}, expected \{values[i]}",
+    )
+  }
+}
+
+///|
+fn[T] rejected(f : () -> T raise @tensail.TensorError) -> Bool {
+  try {
+    ignore(f())
+    false
+  } catch {
+    _ => true
+  }
+}
+
+///|
+/// PyTorch 2.16 CPU, float64. F.linear, F.cross_entropy(label_smoothing=0.1),
+/// clip_grad_norm_(0.25) and AdamW(lr=0.01, weight_decay=0.1).
+test "clipped AdamW and linear gradients agree with two PyTorch steps" {
+  let x = @tensail.tensor(
+    [-1, 0.5, 1.5, 2, 0.25, -2],
+    [3, 2],
+    dtype=F64,
+    requires_grad=true,
+  )
+  let w = @nn.Parameter(
+    @tensail.tensor([0.5, -0.2, 0.1, 0.3, -0.4, 0.8], [3, 2], dtype=F64),
+  )
+  let b = @nn.Parameter(@tensail.tensor([0.2, -0.1, 0], [3], dtype=F64))
+  let targets = @tensail.indices([0, 2, 1], [3])
+  let opt = @optim.adamw([w, b], lr=0.01, weight_decay=0.1)
+  let before = w.value()
+  let loss = @nn.cross_entropy(
+    x.linear(w.value(), bias=b.value()),
+    targets,
+    label_smoothing=0.1,
+  )
+  close(loss, [1.4166483135996695])
+  let grads = loss.backward()
+  close(grads.get(x), [
+    -0.19207341348832851, 0.21737649847659055, 0.11625263284814343, -0.12421556193092267,
+    0.08993531408749195, -0.11379158777607189,
+  ])
+  close(grads.get(w.value()), [
+    0.43211547034575887, -0.4443823170573236, 0.00006453594246728922, 0.7130840322574601,
+    -0.4321800062882261, -0.26870171520013625,
+  ])
+  close(grads.get(b.value()), [
+    0.06516117783097158, -0.08906105320113514, 0.023899875370163567,
+  ])
+  let stats = opt.step(grads, max_norm=0.25)
+  assert_true((stats.grad_norm - 1.07908178029931).abs() < 1.0e-12)
+  close(w.value(), [
+    0.48950000099888363, -0.1898000009713102, 0.08990668378892704, 0.2897000006053046,
+    -0.3896000009987345, 0.809199998393635,
+  ])
+  close(b.value(), [
+    0.18980000662407956, -0.08990000484648326, -0.009999981939975588,
+  ])
+  // Old gradients cannot be applied twice, but the original graph is still valid.
+  assert_true(rejected(() => opt.step(grads)))
+  assert_eq(opt.step_count(), 1)
+  close(loss.backward().get(before), grads.get(before).to_array())
+  let second = @nn.cross_entropy(
+    x.linear(w.value(), bias=b.value()),
+    targets,
+    label_smoothing=0.1,
+  )
+  close(second, [1.3916637126868872])
+  let stats2 = opt.step(second.backward(), max_norm=0.25)
+  assert_eq(stats2.step, 2)
+  assert_true((stats2.grad_norm - 1.0644490381635279).abs() < 1.0e-12)
+  close(w.value(), [
+    0.4790083901067465, -0.17960964021719067, 0.09716793211333977, 0.2794106984349621,
+    -0.3792111558286059, 0.8183887305222087,
+  ])
+  close(b.value(), [
+    0.17962061915649466, -0.07981279285512013, -0.020000386731732912,
+  ])
+}
+
+///|
+test "missing and nonfinite gradients cannot partially update a group" {
+  let a = @nn.Parameter(@tensail.scalar(2))
+  let b = @nn.Parameter(@tensail.scalar(0))
+  let opt = @optim.adam([a, b])
+  assert_true(rejected(() => @optim.sgd([a, a], lr=0.1)))
+  assert_true(rejected(() => opt.step(a.value().backward())))
+  let bad = a.value().add(b.value().sqrt()).backward()
+  assert_true(rejected(() => opt.step(bad)))
+  assert_eq(opt.step_count(), 0)
+  assert_eq(a.value().item(), 2)
+  assert_eq(b.value().item(), 0)
+  let valid = a.value().add(b.value()).backward()
+  ignore(opt.step(valid))
+  close(a.value(), [1.999], tol=1.0e-6)
+  close(b.value(), [-0.001], tol=1.0e-6)
+}
+
+///|
+test "sgd momentum and Nesterov, learning rate changes preserve velocity" {
+  let x = @nn.Parameter(@tensail.scalar(2, dtype=F64))
+  let opt = @optim.sgd([x], lr=0.1, momentum=0.5, nesterov=true)
+  ignore(opt.step(x.value().square().backward()))
+  close(x.value(), [1.4])
+  opt.set_learning_rate(0.05)
+  assert_eq(opt.learning_rate(), 0.05)
+  ignore(opt.step(x.value().square().backward()))
+  close(x.value(), [1.14])
+}

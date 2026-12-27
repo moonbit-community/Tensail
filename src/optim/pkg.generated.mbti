@@ -1,0 +1,33 @@
+// Generated file, DON'T EDIT IT
+package "ZSeanYves/tensail/optim"
+
+import {
+  "ZSeanYves/tensail",
+  "ZSeanYves/tensail/nn",
+}
+
+// Values
+pub fn adam(ArrayView[@nn.Parameter], lr? : Double, beta1? : Double, beta2? : Double, eps? : Double, weight_decay? : Double) -> Optimizer raise @tensail.TensorError
+
+pub fn adamw(ArrayView[@nn.Parameter], lr? : Double, beta1? : Double, beta2? : Double, eps? : Double, weight_decay? : Double) -> Optimizer raise @tensail.TensorError
+
+pub fn sgd(ArrayView[@nn.Parameter], lr~ : Double, momentum? : Double, nesterov? : Bool, weight_decay? : Double) -> Optimizer raise @tensail.TensorError
+
+// Errors
+
+// Types and methods
+type Optimizer
+pub fn Optimizer::learning_rate(Self) -> Double
+pub fn Optimizer::set_learning_rate(Self, Double) -> Unit raise @tensail.TensorError
+pub fn Optimizer::step(Self, @tensail.Gradients, max_norm? : Double) -> StepStats raise @tensail.TensorError
+pub fn Optimizer::step_count(Self) -> Int32
+
+pub struct StepStats {
+  step : Int32
+  grad_norm : Double
+  clip_scale : Double
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,112 @@
+// Generated file, DON'T EDIT IT
+package "ZSeanYves/tensail/nn"
+
+import {
+  "ZSeanYves/tensail",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/random",
+}
+
+// Values
+pub fn binary_cross_entropy_with_logits(@tensail.Tensor, @tensail.Tensor, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
+
+pub fn cross_entropy(@tensail.Tensor, @tensail.Indices, label_smoothing? : Double, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
+
+pub fn huber_loss(@tensail.Tensor, @tensail.Tensor, delta? : Double, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
+
+pub fn l1_loss(@tensail.Tensor, @tensail.Tensor, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
+
+pub fn mse_loss(@tensail.Tensor, @tensail.Tensor, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
+
+pub fn nll_loss(@tensail.Tensor, @tensail.Indices, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Activation {
+  ReLU
+  Tanh
+  Sigmoid
+  SiLU
+  GELU
+  Softmax
+  LogSoftmax
+  Flatten
+}
+pub fn Activation::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Activation::parameters(Self) -> Array[Parameter]
+pub impl Module for Activation
+
+type Dropout
+pub fn Dropout::Dropout(Double, rng? : @random.Rand) -> Self raise @tensail.TensorError
+pub fn Dropout::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Dropout::parameters(Self) -> Array[Parameter]
+pub impl Module for Dropout
+
+pub struct Embedding {
+  weight : Parameter
+}
+pub fn Embedding::Embedding(Int32, Int32, dtype? : @tensail.DType, rng? : @random.Rand) -> Self raise @tensail.TensorError
+pub fn Embedding::forward(Self, @tensail.Indices, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Embedding::parameters(Self) -> Array[Parameter]
+
+pub struct LayerNorm {
+  weight : Parameter
+  bias : Parameter?
+  // private fields
+}
+pub fn LayerNorm::LayerNorm(ArrayView[Int32], eps? : Double, bias? : Bool, dtype? : @tensail.DType) -> Self raise @tensail.TensorError
+pub fn LayerNorm::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn LayerNorm::parameters(Self) -> Array[Parameter]
+pub impl Module for LayerNorm
+
+pub struct Linear {
+  weight : Parameter
+  bias : Parameter?
+}
+pub fn Linear::Linear(Int32, Int32, bias? : Bool, dtype? : @tensail.DType, rng? : @random.Rand) -> Self raise @tensail.TensorError
+pub fn Linear::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Linear::parameters(Self) -> Array[Parameter]
+pub impl Module for Linear
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Mode {
+  Train
+  Eval
+}
+
+type Parameter
+pub fn Parameter::Parameter(@tensail.Tensor) -> Self
+pub fn Parameter::assign(Self, @tensail.Tensor) -> Unit raise @tensail.TensorError
+pub fn Parameter::value(Self, mode? : Mode) -> @tensail.Tensor
+
+pub struct RMSNorm {
+  weight : Parameter
+  // private fields
+}
+pub fn RMSNorm::RMSNorm(Int32, eps? : Double, dtype? : @tensail.DType) -> Self raise @tensail.TensorError
+pub fn RMSNorm::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn RMSNorm::parameters(Self) -> Array[Parameter]
+pub impl Module for RMSNorm
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Reduction {
+  Mean
+  Sum
+  Unreduced
+}
+
+type Sequential
+pub fn Sequential::Sequential(ArrayView[&Module]) -> Self
+pub fn Sequential::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Sequential::parameters(Self) -> Array[Parameter]
+pub impl Module for Sequential
+
+// Type aliases
+
+// Traits
+pub(open) trait Module {
+  fn forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+  fn parameters(Self) -> Array[Parameter]
+}
