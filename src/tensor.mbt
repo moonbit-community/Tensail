@@ -121,11 +121,20 @@ pub fn scalar(
   dtype~ : DType = F32,
   requires_grad~ : Bool = false,
 ) -> Tensor {
-  let t = dense(Buffer::filled(1, value, dtype), [], requires_grad~)
-  if recording.val is Some(r) && !requires_grad {
-    return recorded(t, r.graph.record(Fill(value), [], []))
-  }
-  t
+  dense(Buffer::filled(1, value, dtype), [], requires_grad~).constant(value)
+}
+
+///|
+/// Private staging for operations that will overwrite part of the result.
+/// A zeroed destination is not a constant in the recorded graph.
+fn allocate_filled(
+  shape : ArrayView[Int32],
+  value : Double,
+  dtype~ : DType,
+  requires_grad~ : Bool = false,
+) -> Tensor raise TensorError {
+  let n = checked_numel(shape)
+  dense(Buffer::filled(n, value, dtype), shape.to_owned(), requires_grad~)
 }
 
 ///|
@@ -136,8 +145,7 @@ pub fn full(
   dtype~ : DType = F32,
   requires_grad~ : Bool = false,
 ) -> Tensor raise TensorError {
-  let n = checked_numel(shape)
-  dense(Buffer::filled(n, value, dtype), shape.to_owned(), requires_grad~)
+  allocate_filled(shape, value, dtype~, requires_grad~).constant(value)
 }
 
 ///|
@@ -273,7 +281,7 @@ pub fn eye(
   requires_grad~ : Bool = false,
 ) -> Tensor raise TensorError {
   let n = cols.unwrap_or(rows)
-  let out = zeros([rows, n], dtype~, requires_grad~)
+  let out = allocate_filled([rows, n], 0.0, dtype~, requires_grad~)
   for i in 0..<rows.min(n) {
     out.buf.write(i * n + i, 1.0)
   }

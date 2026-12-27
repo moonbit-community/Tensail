@@ -282,3 +282,48 @@ test "captured multi-axis reductions narrow once and snapshot the axis list" {
   let grad = add.with_gradients([1], seed=true).run([x, b, x])[1]
   assert_eq(grad.to_array(), [0.0, 20.0])
 }
+
+///|
+test "capture uniform constants at the sample precision and rebind their shape" {
+  let f = @tensail.DynamicPlan::capture([[Symbol("n"), Fixed(3)]], xs => {
+    let x = xs[0]
+    let y = x.add(@tensail.full([x.shape()[0], 1], 1.5))
+    [y.mul(@tensail.ones([3])), @tensail.zeros(x.shape())]
+  })
+  for n in [2, 0, 4, 2] {
+    let x = @tensail.full([n, 3], 2.0)
+    let outputs = f.run([x])
+    assert_eq(outputs[0].to_array(), Array::make(n * 3, 3.5))
+    assert_eq(outputs[1].shape(), [n, 3])
+    assert_eq(outputs[1].to_array(), Array::make(n * 3, 0.0))
+    if @tensail.metal_metrics() is Some(_) {
+      compare_metal(f.prepare([x]), [x])
+    }
+  }
+  let x = @tensail.zeros([2], dtype=F64)
+  let y = @tensail.capture([x], _ => [@tensail.scalar(1.5, dtype=F64)])
+  assert_eq(y.run([x])[0].dtype(), F64)
+  assert_true(
+    failure(() => @tensail.capture([x], _ => [@tensail.scalar(1.5)]))
+    is @tensail.CaptureError(_),
+  )
+}
+
+///|
+test "scratch used to assemble an unsupported tensor is never recorded as zeros" {
+  let labels = @tensail.indices([0, 1], [2])
+  assert_true(
+    failure(() => @tensail.capture([], _ => [@tensail.eye(2)]))
+    is @tensail.CaptureError(_),
+  )
+  assert_true(
+    failure(() => @tensail.capture([], _ => [labels.one_hot(2)]))
+    is @tensail.CaptureError(_),
+  )
+  assert_true(
+    failure(() => {
+      @tensail.capture([], _ => [@tensail.full([2], 7, requires_grad=true)])
+    })
+    is @tensail.CaptureError(_),
+  )
+}

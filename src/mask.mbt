@@ -217,7 +217,7 @@ fn Mask::gate(
   branch : Bool,
   target : Array[Int32],
 ) -> Tensor raise TensorError {
-  let out = zeros(self.layout.shape, dtype=g.dtype())
+  let out = allocate_filled(self.layout.shape, 0.0, dtype=g.dtype())
   for i in 0..<self.layout.len {
     if self.data[self.layout.position(i)] == branch {
       out.buf.write(i, g.buf.read(g.layout.position(i)))
@@ -242,7 +242,7 @@ pub fn Mask::choose(
   let cond = condition.broadcast_to(shape)
   let a = on_true.layout.expand(shape)
   let b = on_false.layout.expand(shape)
-  let result = zeros(shape, dtype=on_true.dtype())
+  let result = allocate_filled(shape, 0.0, dtype=on_true.dtype())
   for i in 0..<result.numel() {
     result.buf.write(
       i,

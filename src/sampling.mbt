@@ -72,7 +72,7 @@ pub fn Indices::one_hot(
   dtype~ : DType = F32,
 ) -> Tensor raise TensorError {
   guard classes > 0 else { raise ShapeError("class count must be positive") }
-  let out = zeros(self.layout.shape + [classes], dtype~)
+  let out = allocate_filled(self.layout.shape + [classes], 0.0, dtype~)
   for i in 0..<self.numel() {
     let id = self.data[self.layout.position(i)]
     guard id >= 0 && id < classes else {

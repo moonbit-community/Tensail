@@ -72,8 +72,8 @@ pub fn Tensor::slogdet(self : Tensor) -> (Tensor, Tensor) raise TensorError {
   let n = system.n
   let batch = system.batch.shape
   let dtype = self.dtype()
-  let sign = ones(batch, dtype~)
-  let logs = zeros(batch, dtype~)
+  let sign = allocate_filled(batch, 1.0, dtype~)
+  let logs = allocate_filled(batch, 0.0, dtype~)
   let mut singular = false
   for i in 0..<system.batch.len {
     let mut parity = 1.0

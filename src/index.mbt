@@ -133,7 +133,7 @@ fn gather_result(
 ) -> Tensor {
   let shape = input.layout.shape
   out.with_parent(input, g => {
-    let grad = zeros(shape, dtype=g.dtype())
+    let grad = allocate_filled(shape, 0.0, dtype=g.dtype())
     scatter_into(grad, axis, ids, g)
     grad
   })
@@ -150,7 +150,7 @@ pub fn Tensor::gather(
   let a = axis_index(axis, self.rank())
   let grid = self.layout.index_grid(a, ids)
   let pitch = self.layout.strides[a]
-  let out = zeros(ids.layout.shape, dtype=self.dtype())
+  let out = allocate_filled(ids.layout.shape, 0.0, dtype=self.dtype())
   for i in 0..<ids.numel() {
     let id = ids.data[ids.layout.position(i)]
     out.buf.write(i, self.buf.read(grid.position(i) + id * pitch))
@@ -172,7 +172,7 @@ pub fn Tensor::scatter_add(
   guard ids.layout.shape == values.layout.shape else {
     raise ShapeError("scatter indices and values must have the same shape")
   }
-  let out = zeros(self.layout.shape, dtype=self.dtype())
+  let out = allocate_filled(self.layout.shape, 0.0, dtype=self.dtype())
   copy_into(self, out.buf, out.layout)
   scatter_into(out, a, ids, values)
   let edges : Array[Edge] = []
@@ -207,7 +207,7 @@ pub fn Tensor::index_select(
     return self.gather(a, ids)
   }
   ignore(self.layout.index_grid(a, ids))
-  let out = zeros(shape, dtype=self.dtype())
+  let out = allocate_filled(shape, 0.0, dtype=self.dtype())
   let width = product(shape[1:])
   if width > 0 {
     for i, id in ids.data {

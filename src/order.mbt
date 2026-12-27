@@ -161,7 +161,7 @@ pub fn Tensor::cumsum(
   if self.numel() == 0 {
     return self
   }
-  let result = zeros(self.layout.shape, dtype=self.dtype())
+  let result = allocate_filled(self.layout.shape, 0.0, dtype=self.dtype())
   let source = reduction(self.layout, [a]).outer
   let target = reduction(result.layout, [a]).outer
   for row in 0..<source.len {

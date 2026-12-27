@@ -62,6 +62,22 @@ fn recorded(value : Tensor, expr : Expr) -> Tensor {
 }
 
 ///|
+/// Fill literals share the plan's execution dtype. A traced constructor
+/// must agree with it, including when the constant is itself an output.
+fn Tensor::constant(self : Tensor, value : Double) -> Tensor {
+  guard recording.val is Some(r) else { return self }
+  let dtype = if r.samples.is_empty() { F32 } else { r.samples[0].buf.dtype() }
+  if self.node is Some(_) {
+    capture_barrier("pass trainable constants as capture inputs")
+  } else if self.buf.dtype() != dtype {
+    capture_barrier("constant precision differs from capture inputs")
+  } else {
+    return recorded(self, r.graph.record(Fill(value), [], self.layout.shape))
+  }
+  self
+}
+
+///|
 #inline
 fn Tensor::observed(
   self : Tensor,

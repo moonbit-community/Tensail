@@ -50,7 +50,7 @@ pub fn Tensor::diagonal(
   let shape = self.layout.shape
   let result = self.as_view(self.layout.diagonal(a, b, offset))
   result.with_parent(self, g => {
-    let grad = zeros(shape, dtype=g.dtype())
+    let grad = allocate_filled(shape, 0.0, dtype=g.dtype())
     copy_into(g, grad.buf, grad.layout.diagonal(a, b, offset))
     grad
   })
@@ -68,7 +68,7 @@ pub fn Tensor::diag_embed(
   }
   let a = self.rank() - 1
   let shape = self.layout.shape[:a].to_owned() + [n.to_int(), n.to_int()]
-  let out = zeros(shape, dtype=self.dtype())
+  let out = allocate_filled(shape, 0.0, dtype=self.dtype())
   copy_into(self, out.buf, out.layout.diagonal(a, a + 1, offset))
   out.with_parent(self, g => g.diagonal(offset~))
 }

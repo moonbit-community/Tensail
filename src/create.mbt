@@ -118,7 +118,7 @@ pub fn randn(
       "expected a finite mean and nonnegative finite standard deviation",
     )
   }
-  let out = zeros(shape, dtype~, requires_grad~)
+  let out = allocate_filled(shape, 0.0, dtype~, requires_grad~)
   let n = out.numel()
   for i = 0; i < n; i = i + 2 {
     let r = (-2.0 * @math.ln(1.0 - uniform(rng))).sqrt() * std

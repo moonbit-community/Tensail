@@ -27,7 +27,7 @@ pub fn cat(
       }
     }
   }
-  let out = zeros(shape, dtype=first.dtype())
+  let out = allocate_filled(shape, 0.0, dtype=first.dtype())
   let edges : Array[Edge] = []
   let mut cursor = 0
   for x in tensors {

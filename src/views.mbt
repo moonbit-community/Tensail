@@ -412,7 +412,7 @@ fn AxisSlice::scatter(
   g : Tensor,
   shape : Array[Int32],
 ) -> Tensor raise TensorError {
-  let out = zeros(shape, dtype=g.dtype())
+  let out = allocate_filled(shape, 0.0, dtype=g.dtype())
   copy_into(g, out.buf, self.layout(out.layout))
   out
 }

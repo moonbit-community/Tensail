@@ -80,7 +80,7 @@ fn Tensor::reduce_extreme(
     raise ShapeError("no extremum for an empty reduction")
   }
   let shape = if keepdim { plan.keep } else { plan.outer.shape }
-  let result = zeros(shape, dtype=self.dtype())
+  let result = allocate_filled(shape, 0.0, dtype=self.dtype())
   for i in 0..<plan.outer.len {
     let (value, _) = plan.extreme(self.buf, i, largest)
     result.buf.write(i, value)
@@ -148,7 +148,7 @@ fn Tensor::pair_extreme(
   let shape = broadcast_shape(self.layout.shape, other.layout.shape)
   let a = self.layout.expand(shape)
   let b = other.layout.expand(shape)
-  let result = zeros(shape, dtype=self.dtype())
+  let result = allocate_filled(shape, 0.0, dtype=self.dtype())
   for i in 0..<result.numel() {
     let x = self.buf.read(a.position(i))
     let y = other.buf.read(b.position(i))
@@ -179,7 +179,7 @@ fn extreme_grad(
 ) -> Tensor raise TensorError {
   let a = x.layout.expand(g.layout.shape)
   let b = y.layout.expand(g.layout.shape)
-  let result = zeros(g.layout.shape, dtype=g.dtype())
+  let result = allocate_filled(g.layout.shape, 0.0, dtype=g.dtype())
   for i in 0..<g.numel() {
     let u = x.buf.read(a.position(i))
     let v = y.buf.read(b.position(i))
