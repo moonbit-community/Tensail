@@ -74,16 +74,24 @@ fn[T : Real] sum_span(
   let mut b = 0.0
   let mut c = 0.0
   let mut d = 0.0
+  let mut e = 0.0
+  let mut f = 0.0
+  let mut g = 0.0
+  let mut h = 0.0
   let mut i = offset
   let end = offset + count
-  while i <= end - 4 {
+  while i <= end - 8 {
     a += term(input.unsafe_get(i).widen())
     b += term(input.unsafe_get(i + 1).widen())
     c += term(input.unsafe_get(i + 2).widen())
     d += term(input.unsafe_get(i + 3).widen())
-    i += 4
+    e += term(input.unsafe_get(i + 4).widen())
+    f += term(input.unsafe_get(i + 5).widen())
+    g += term(input.unsafe_get(i + 6).widen())
+    h += term(input.unsafe_get(i + 7).widen())
+    i += 8
   }
-  let mut result = a + b + (c + d)
+  let mut result = a + b + (c + d) + (e + f + (g + h))
   for j in i..<end {
     result += term(input.unsafe_get(j).widen())
   }
@@ -104,27 +112,39 @@ fn[T : Real] sum_kernel(
   let (width, stride) = plan.outer.run()
   let out = FixedArray::make(plan.outer.len, T::narrow(0.0))
   let divisor = if mean { n.to_double() } else { 1.0 }
-  if stride == 1 && width >= 4 && block == n && step >= 4 {
+  if stride == 1 && width >= 8 && block == n && step >= 8 {
     for base = 0; base < plan.outer.len; base = base + width {
       let start = plan.outer.position(base)
       let mut j = 0
-      while j <= width - 4 {
+      while j <= width - 8 {
         let mut a = 0.0
         let mut b = 0.0
         let mut c = 0.0
         let mut d = 0.0
+        let mut e = 0.0
+        let mut f = 0.0
+        let mut g = 0.0
+        let mut h = 0.0
         for p in 0..<n {
           let offset = start + j + p * step
           a += input.unsafe_get(offset).widen()
           b += input.unsafe_get(offset + 1).widen()
           c += input.unsafe_get(offset + 2).widen()
           d += input.unsafe_get(offset + 3).widen()
+          e += input.unsafe_get(offset + 4).widen()
+          f += input.unsafe_get(offset + 5).widen()
+          g += input.unsafe_get(offset + 6).widen()
+          h += input.unsafe_get(offset + 7).widen()
         }
         out[base + j] = T::narrow(a / divisor)
         out[base + j + 1] = T::narrow(b / divisor)
         out[base + j + 2] = T::narrow(c / divisor)
         out[base + j + 3] = T::narrow(d / divisor)
-        j += 4
+        out[base + j + 4] = T::narrow(e / divisor)
+        out[base + j + 5] = T::narrow(f / divisor)
+        out[base + j + 6] = T::narrow(g / divisor)
+        out[base + j + 7] = T::narrow(h / divisor)
+        j += 8
       }
       for col in j..<width {
         let mut s = 0.0
