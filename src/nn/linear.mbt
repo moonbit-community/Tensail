@@ -18,26 +18,39 @@ pub fn Linear::Linear(
   guard in_features > 0 && out_features > 0 else {
     raise @tensail.ShapeError("linear features must be positive")
   }
-  let bound = 1.0 / in_features.to_double().sqrt()
+  let (weight, bias) = init_affine(
+    [out_features, in_features],
+    bias,
+    dtype,
+    rng,
+  )
+  { weight, bias, }
+}
+
+///|
+/// Each output unit reads one complete trailing slice of the weight.
+fn init_affine(
+  shape : Array[Int32],
+  bias : Bool,
+  dtype : DType,
+  rng : @random.Rand?,
+) -> (Parameter, Parameter?) raise TensorError {
+  let mut fan_in = 1.0
+  for d in shape[1:] {
+    fan_in *= d.to_double()
+  }
+  let bound = 1.0 / fan_in.sqrt()
   let weight = Parameter(
-    @tensail.rand(
-      [out_features, in_features],
-      low=-bound,
-      high=bound,
-      dtype~,
-      rng?,
-    ),
+    @tensail.rand(shape, low=-bound, high=bound, dtype~, rng?),
   )
   let b = if bias {
     Some(
-      Parameter(
-        @tensail.rand([out_features], low=-bound, high=bound, dtype~, rng?),
-      ),
+      Parameter(@tensail.rand([shape[0]], low=-bound, high=bound, dtype~, rng?)),
     )
   } else {
     None
   }
-  { weight, bias: b, }
+  (weight, b)
 }
 
 ///|

@@ -38,6 +38,16 @@ pub fn Activation::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise
 pub fn Activation::parameters(Self) -> Array[Parameter]
 pub impl Module for Activation
 
+pub struct Conv2d {
+  weight : Parameter
+  bias : Parameter?
+  // private fields
+}
+pub fn Conv2d::Conv2d(Int32, Int32, (Int32, Int32), stride? : (Int32, Int32), padding? : (Int32, Int32), dilation? : (Int32, Int32), groups? : Int32, bias? : Bool, dtype? : @tensail.DType, rng? : @random.Rand) -> Self raise @tensail.TensorError
+pub fn Conv2d::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Conv2d::parameters(Self) -> Array[Parameter]
+pub impl Module for Conv2d
+
 type Dropout
 pub fn Dropout::Dropout(Double, rng? : @random.Rand) -> Self raise @tensail.TensorError
 pub fn Dropout::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
@@ -80,6 +90,15 @@ type Parameter
 pub fn Parameter::Parameter(@tensail.Tensor) -> Self
 pub fn Parameter::assign(Self, @tensail.Tensor) -> Unit raise @tensail.TensorError
 pub fn Parameter::value(Self, mode? : Mode) -> @tensail.Tensor
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Pool2d {
+  MaxPool2d((Int32, Int32))
+  AvgPool2d((Int32, Int32))
+}
+pub fn Pool2d::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Pool2d::parameters(Self) -> Array[Parameter]
+pub impl Module for Pool2d
 
 pub struct RMSNorm {
   weight : Parameter

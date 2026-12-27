@@ -73,3 +73,28 @@ test "regression and classification losses preserve finite tails" {
   assert_eq(loss.item(), 2000)
   assert_eq(loss.backward().get(scores).to_array(), [1, -1])
 }
+
+///|
+test "convolutional feature extractor sends gradients through both pooling layers" {
+  let rng = @tensail.generator(57UL)
+  let conv = @nn.Conv2d(2, 4, (3, 3), padding=(1, 1), groups=2, rng~)
+  let model = @nn.Sequential([
+    conv,
+    @nn.ReLU,
+    @nn.MaxPool2d((2, 2)),
+    @nn.AvgPool2d((2, 2)),
+    @nn.Flatten,
+    @nn.Linear(16, 3, rng~),
+  ])
+  let x = @tensail.randn([3, 2, 8, 8], rng~, requires_grad=true)
+  let logits = model.forward(x, Train)
+  assert_eq(logits.shape(), [3, 3])
+  assert_eq(logits.to_array(), model.forward(x, Eval).to_array())
+  assert_eq(conv.weight.value().shape(), [4, 1, 3, 3])
+  let loss = @nn.cross_entropy(logits, @tensail.indices([2, 1, 0], [3]))
+  let g = loss.backward()
+  assert_true(g.get(x).norm_value() > 0)
+  for p in model.parameters() {
+    assert_true(g.get(p.value()).norm_value() > 0)
+  }
+}

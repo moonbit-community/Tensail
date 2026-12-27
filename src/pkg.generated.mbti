@@ -104,11 +104,14 @@ pub fn Tensor::all_finite(Self) -> Bool
 pub fn Tensor::argmax(Self, axis? : Int32, keepdim? : Bool) -> Indices raise TensorError
 pub fn Tensor::argmin(Self, axis? : Int32, keepdim? : Bool) -> Indices raise TensorError
 pub fn Tensor::at(Self, ArrayView[Int32]) -> Double raise TensorError
+pub fn Tensor::avg_pool2d(Self, (Int32, Int32), stride? : (Int32, Int32), padding? : (Int32, Int32), count_include_pad? : Bool) -> Self raise TensorError
 pub fn Tensor::backward(Self, seed? : Self, retain_intermediates? : Bool) -> Gradients raise TensorError
 pub fn Tensor::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::cast(Self, DType) -> Self
 pub fn Tensor::clamp(Self, Double, Double) -> Self raise TensorError
 pub fn Tensor::contiguous(Self) -> Self
+pub fn Tensor::conv2d(Self, Self, bias? : Self, stride? : (Int32, Int32), padding? : (Int32, Int32), dilation? : (Int32, Int32), groups? : Int32) -> Self raise TensorError
+pub fn Tensor::conv_transpose2d(Self, Self, bias? : Self, stride? : (Int32, Int32), padding? : (Int32, Int32), output_padding? : (Int32, Int32), dilation? : (Int32, Int32), groups? : Int32) -> Self raise TensorError
 pub fn Tensor::cos(Self) -> Self
 pub fn Tensor::detach(Self) -> Self
 pub fn Tensor::div(Self, Self) -> Self raise TensorError
@@ -119,6 +122,7 @@ pub fn Tensor::exp(Self) -> Self
 pub fn Tensor::expm1(Self) -> Self
 pub fn Tensor::flatten(Self, start? : Int32, end? : Int32) -> Self raise TensorError
 pub fn Tensor::flip(Self, Int32) -> Self raise TensorError
+pub fn Tensor::fold2d(Self, (Int32, Int32), (Int32, Int32), stride? : (Int32, Int32), padding? : (Int32, Int32), dilation? : (Int32, Int32)) -> Self raise TensorError
 pub fn Tensor::gather(Self, Int32, Indices) -> Self raise TensorError
 pub fn Tensor::ge(Self, Self) -> Mask raise TensorError
 pub fn Tensor::gelu(Self) -> Self
@@ -143,6 +147,7 @@ pub fn Tensor::masked_fill(Self, Mask, Double) -> Self raise TensorError
 pub fn Tensor::matmul(Self, Self) -> Self raise TensorError
 pub fn Tensor::max(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::max_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
+pub fn Tensor::max_pool2d(Self, (Int32, Int32), stride? : (Int32, Int32), padding? : (Int32, Int32)) -> Self raise TensorError
 pub fn Tensor::maximum(Self, Self) -> Self raise TensorError
 pub fn Tensor::mean(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::mean_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
@@ -194,6 +199,7 @@ pub fn Tensor::to_floats(Self) -> Array[Float]
 pub fn Tensor::track(Self) -> Self
 pub fn Tensor::transpose(Self, Int32, Int32) -> Self raise TensorError
 pub fn Tensor::unbind(Self, axis? : Int32) -> Array[Self] raise TensorError
+pub fn Tensor::unfold2d(Self, (Int32, Int32), stride? : (Int32, Int32), padding? : (Int32, Int32), dilation? : (Int32, Int32)) -> Self raise TensorError
 pub fn Tensor::unsqueeze(Self, Int32) -> Self raise TensorError
 pub fn Tensor::variance(Self, axis? : Int32, correction? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::view(Self, ArrayView[Int32]) -> Self raise TensorError
