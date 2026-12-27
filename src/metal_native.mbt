@@ -34,6 +34,9 @@ extern "c" fn graph_compute(
 ) -> MetalHandle = "tensail_graph_compute"
 
 ///|
+extern "c" fn graph_has_f16_matmul() -> Bool = "tensail_graph_has_f16_matmul"
+
+///|
 extern "c" fn graph_matmul(
   a : Int32,
   b : Int32,
@@ -44,6 +47,7 @@ extern "c" fn graph_matmul(
   batches : Int32,
   ta : Bool,
   tb : Bool,
+  f16 : Bool,
 ) -> MetalHandle = "tensail_graph_matmul"
 
 ///|
@@ -78,6 +82,7 @@ let metal_driver : MetalDriver? = if blas_backend == Accelerate &&
     download: graph_download,
     compute: graph_compute,
     matmul: graph_matmul,
+    f16_matmul: graph_has_f16_matmul(),
     submit: graph_submit,
     wait: graph_wait,
     metrics: graph_metrics,

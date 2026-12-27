@@ -104,6 +104,9 @@ fn Expr::pullback(
   let x : Expr = { graph: self.graph, id: node.args[0], }
   match node.op {
     Input | Fill(_) | Detach => abort("a leaf has no differentiable parent")
+    // Straight-through derivative of operand rounding. The opposite
+    // operand in the matrix pullback is still the rounded forward value.
+    Pack(_) => g
     Reshape => g.reshape(x.dims())
     Expand => g.sum_to(x.dims())
     Permute(order) => g.reorder(inverse_order(order))

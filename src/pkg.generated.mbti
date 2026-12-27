@@ -109,6 +109,7 @@ pub(all) enum Dim {
 
 type DynamicPlan
 pub fn DynamicPlan::DynamicPlan(ArrayView[Array[Dim]], (Graph, Array[Expr]) -> Array[Expr] raise TensorError, capacity? : Int32) -> Self raise TensorError
+pub fn DynamicPlan::autocast(Self, DType) -> Self raise TensorError
 pub fn DynamicPlan::capture(ArrayView[Array[Dim]], (Array[Tensor]) -> Array[Tensor] raise TensorError, capacity? : Int32) -> Self raise TensorError
 pub fn DynamicPlan::clear_cache(Self) -> Unit
 pub fn DynamicPlan::metal(Self, ArrayView[Array[Int32]]) -> MetalPlan raise TensorError
@@ -226,6 +227,7 @@ pub fn MetalTensor::download(Self) -> Tensor raise TensorError
 pub fn MetalTensor::shape(Self) -> Array[Int32]
 
 type Plan
+pub fn Plan::autocast(Self, DType) -> Self raise TensorError
 pub fn Plan::input_shapes(Self) -> Array[Array[Int32]]
 pub fn Plan::metal(Self, fuse? : Bool) -> MetalPlan raise TensorError
 pub fn Plan::metal_summary(Self, fuse? : Bool) -> MetalSummary

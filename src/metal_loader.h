@@ -2,6 +2,8 @@
 #include "metal_api.h"
 
 static const TensailMetalGraphV1 *metal_graph;
+typedef void *(*metal_matmul_fn)(int32_t, int32_t, int32_t, TensailGemm);
+static metal_matmul_fn metal_matmul_f16;
 
 #ifdef __APPLE__
 #include <stdatomic.h>
@@ -46,6 +48,8 @@ static void init_metal(void) {
         if (api && api->release && api->buffer && api->download && api->compute &&
             api->matmul && api->submit && api->wait && api->metrics && api->trim)
             metal_graph = api;
+        if (metal_graph)
+            metal_matmul_f16 = (metal_matmul_fn)dlsym(lib, "tensail_metal_matmul_f16_v1");
     }
 }
 #endif
@@ -109,11 +113,16 @@ MOONBIT_FFI_EXPORT TensailMetalRef *tensail_graph_compute(
         groups, threads, (char *)error, Moonbit_array_length(error)));
 }
 
+MOONBIT_FFI_EXPORT int32_t tensail_graph_has_f16_matmul(void) {
+    return metal_matmul_f16 != NULL;
+}
+
 MOONBIT_FFI_EXPORT TensailMetalRef *tensail_graph_matmul(
     int32_t a, int32_t b, int32_t c, int32_t m, int32_t n, int32_t k,
-    int32_t batches, int32_t ta, int32_t tb) {
+    int32_t batches, int32_t ta, int32_t tb, int32_t f16) {
     TensailGemm g = {m, n, k, batches, ta, tb};
-    return metal_ref(metal_graph->matmul(a, b, c, g));
+    metal_matmul_fn run = f16 ? metal_matmul_f16 : metal_graph->matmul;
+    return metal_ref(run ? run(a, b, c, g) : NULL);
 }
 
 MOONBIT_FFI_EXPORT TensailMetalRef *tensail_graph_submit(

@@ -32,6 +32,7 @@ priv enum Operation {
   ScatterSlice(AxisSlice)
   Map(Pointwise)
   Zip(Binary)
+  Pack(Half)
   Matmul(GemmShape)
   Sum(axis~ : Int32?, keepdim~ : Bool, mean~ : Bool)
   Softmax(log~ : Bool)
@@ -316,6 +317,13 @@ pub fn Expr::reshape(
   let dims = inferred_shape(shape, product(self.dims()))
   if dims == self.dims() {
     return self
+  }
+  // A vector promoted by the matrix VJP still needs a packed operand
+  // immediately at the contraction boundary, never a packed public view.
+  let node = self.graph.nodes[self.id]
+  if node.op is Pack(kind) {
+    let value : Expr = { graph: self.graph, id: node.args[0], }
+    return value.reshape(dims).pack(kind)
   }
   self.graph.record(Reshape, [self.id], dims)
 }

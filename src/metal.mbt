@@ -13,7 +13,8 @@ priv struct MetalDriver {
   allocate : (Int32) -> MetalHandle
   download : (MetalHandle, FixedArray[Float]) -> Bool
   compute : (Bytes, FixedArray[Int32], Int32, Int32, FixedArray[Byte]) -> MetalHandle
-  matmul : (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Bool, Bool) -> MetalHandle
+  matmul : (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Bool, Bool, Bool) -> MetalHandle
+  f16_matmul : Bool
   submit : (FixedArray[MetalHandle], FixedArray[MetalHandle]) -> MetalHandle
   wait : (MetalHandle, FixedArray[Byte]) -> Bool
   metrics : (FixedArray[Int64]) -> Unit
@@ -248,6 +249,7 @@ pub fn Plan::metal(
       Input | Reshape | Detach => abort("non-executable step in Metal schedule")
       Fill(_) | Expand | Map(_) | Zip(_) =>
         step.map_shader(self, size, overwrite?)
+      Pack(kind) => kind.pack_shader(size)
       Permute(order) => {
         let input = Layout::dense(self.nodes[node.args[0]].shape)
         view_shader(
@@ -279,7 +281,10 @@ pub fn Plan::metal(
           append_shader(step.attention_shader(self, dims), slots + [dest])
           continue
         }
-        if step.mps_shape(self, dims) is Some((rows, count)) {
+        let a = self.nodes[step.args[0]].op.operand_type()
+        let b = self.nodes[step.args[1]].op.operand_type()
+        let mps = a == b && (a == F32 || (a == F16 && driver.f16_matmul))
+        if mps && step.mps_shape(self, dims) is Some((rows, count)) {
           let op = (driver.matmul)(
             slots[0],
             slots[1],
@@ -290,6 +295,7 @@ pub fn Plan::metal(
             count,
             dims.ta,
             dims.tb,
+            a == F16,
           )
           guard (driver.valid)(op) else {
             raise DeviceError("MPS matrix pipeline creation failed")

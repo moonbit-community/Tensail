@@ -6,6 +6,7 @@ struct Plan {
   input_count : Int32
   outputs : Array[Int32]
   uses : Array[Int32]
+  mixed : Bool
 }
 
 ///|
@@ -51,6 +52,7 @@ pub fn Graph::compile(
     nodes,
     input_count: self.inputs.length(),
     uses: counts,
+    mixed: nodes.any(n => n.op is Pack(_)),
     outputs: Array::makei(outputs.length(), i => ids[outputs[i].id]),
   }
 }
@@ -149,6 +151,7 @@ fn Instruction::eval(
     ScatterSlice(slice) => slice.scatter(arg(0), self.shape)
     Map(op) => op.eval(arg(0))
     Zip(op) => arg(0).binary(arg(1), op)
+    Pack(kind) => arg(0).round_operand(kind)
     Matmul(dims) => {
       let a = if dims.ta { arg(0).t() } else { arg(0) }
       let b = if dims.tb { arg(1).t() } else { arg(1) }
@@ -186,6 +189,9 @@ pub fn Plan::run(
     values[i] = Some(x)
   }
   let dtype = if inputs.is_empty() { F32 } else { inputs[0].dtype() }
+  guard !self.mixed || dtype == F32 else {
+    raise DTypeError("autocast requires Float32 inputs")
+  }
   let tile = fuse && !tracking && (dtype == F32 || dtype == F64)
   let remaining = self.uses.copy()
   let mut i = self.input_count

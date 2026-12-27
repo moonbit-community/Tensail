@@ -36,3 +36,7 @@ typedef struct {
 } TensailMetalGraphV1;
 
 const TensailMetalGraphV1 *tensail_metal_graph_v1(void);
+
+// Optional graph extension. The v1 table stays layout-compatible.
+// Inputs are dense IEEE binary16 matrices, the output is Float32.
+void *tensail_metal_matmul_f16_v1(int32_t left, int32_t right, int32_t dest, TensailGemm);

@@ -45,12 +45,18 @@ fn Step::batch_shader(
   let b = base(self.args[1])
   let lhs = if dims.ta { "p * \{m}u + row" } else { "row * \{k}u + p" }
   let rhs = if dims.tb { "col * \{k}u + q" } else { "q * \{n}u + col" }
+  let (ah, load_a) = plan.nodes[self.args[0]].op
+    .operand_type()
+    .metal_operand(0, "startA + \{lhs}")
+  let (bh, load_b) = plan.nodes[self.args[1]].op
+    .operand_type()
+    .metal_operand(1, "startB + \{rhs}")
   let across = (n - 1) / 16 + 1
   let down = (m - 1) / 16 + 1
   let tiles = across * down
   let source =
     $|\{METAL_PRELUDE}
-    $|kernel void tensail(\{metal_arguments(2)}, uint group [[threadgroup_position_in_grid]],
+    $|kernel void tensail(\{ah}, \{bh}, device float *out [[buffer(2)]], uint group [[threadgroup_position_in_grid]],
     $|    uint tid [[thread_index_in_threadgroup]]) {
     $|    uint batch = group / \{tiles}u, tile = group % \{tiles}u;
     $|    uint x = tid % 16, y = tid / 16;
@@ -60,8 +66,8 @@ fn Step::batch_shader(
     $|    float sum = 0.0f;
     $|    for (uint t = 0; t < \{k}u; t += 16) {
     $|        uint p = t + x, q = t + y;
-    $|        left[y][x] = row < \{m}u && p < \{k}u ? a0[startA + \{lhs}] : 0.0f;
-    $|        right[y][x] = col < \{n}u && q < \{k}u ? a1[startB + \{rhs}] : 0.0f;
+    $|        left[y][x] = row < \{m}u && p < \{k}u ? \{load_a} : 0.0f;
+    $|        right[y][x] = col < \{n}u && q < \{k}u ? \{load_b} : 0.0f;
     $|        threadgroup_barrier(mem_flags::mem_threadgroup);
     $|        for (uint j = 0; j < 16; ++j) sum = fma(left[y][j], right[j][x], sum);
     $|        threadgroup_barrier(mem_flags::mem_threadgroup);

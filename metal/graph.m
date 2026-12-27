@@ -155,13 +155,15 @@ static void *make_compute(const uint8_t *text, size_t len, const int32_t *bindin
 }
 @end
 
-static MPSMatrixDescriptor *dense_matrix(NSUInteger rows, NSUInteger cols, NSUInteger n) {
-    NSUInteger width = cols * sizeof(float);
+static MPSMatrixDescriptor *dense_matrix(NSUInteger rows, NSUInteger cols, NSUInteger n,
+                                          MPSDataType type) {
+    NSUInteger width = cols * (type == MPSDataTypeFloat16 ? sizeof(uint16_t) : sizeof(float));
     return [MPSMatrixDescriptor matrixDescriptorWithRows:rows columns:cols matrices:n
-        rowBytes:width matrixBytes:rows * width dataType:MPSDataTypeFloat32];
+        rowBytes:width matrixBytes:rows * width dataType:type];
 }
 
-static void *make_matmul(int32_t left, int32_t right, int32_t dest, TensailGemm g) {
+static void *matrix_product(int32_t left, int32_t right, int32_t dest, TensailGemm g,
+                            MPSDataType input) {
     @autoreleasepool {
         @try {
             TensailMatmul *op = [TensailMatmul new];
@@ -169,9 +171,9 @@ static void *make_matmul(int32_t left, int32_t right, int32_t dest, TensailGemm 
             op->right = right;
             op->dest = dest;
             NSUInteger m = g.rows, n = g.columns, k = g.inner;
-            op->a = dense_matrix(g.transpose_left ? k : m, g.transpose_left ? m : k, g.batches);
-            op->b = dense_matrix(g.transpose_right ? n : k, g.transpose_right ? k : n, g.batches);
-            op->c = dense_matrix(m, n, g.batches);
+            op->a = dense_matrix(g.transpose_left ? k : m, g.transpose_left ? m : k, g.batches, input);
+            op->b = dense_matrix(g.transpose_right ? n : k, g.transpose_right ? k : n, g.batches, input);
+            op->c = dense_matrix(m, n, g.batches, MPSDataTypeFloat32);
             op->product = [[MPSMatrixMultiplication alloc]
                 initWithDevice:tensail_device transposeLeft:g.transpose_left != 0
                 transposeRight:g.transpose_right != 0 resultRows:m resultColumns:n
@@ -183,6 +185,14 @@ static void *make_matmul(int32_t left, int32_t right, int32_t dest, TensailGemm 
             return NULL;
         }
     }
+}
+
+static void *make_matmul(int32_t left, int32_t right, int32_t dest, TensailGemm g) {
+    return matrix_product(left, right, dest, g, MPSDataTypeFloat32);
+}
+
+void *tensail_metal_matmul_f16_v1(int32_t left, int32_t right, int32_t dest, TensailGemm g) {
+    return matrix_product(left, right, dest, g, MPSDataTypeFloat16);
 }
 
 static void *submit(TensailMetalRef *const *steps, int32_t count,

@@ -64,7 +64,12 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
       continue
     }
     if node.op
-      is (Matmul(_) | NormGrad(_) | Permute(_) | Slice(_) | ScatterSlice(_)) {
+      is (Matmul(_)
+      | Pack(_)
+      | NormGrad(_)
+      | Permute(_)
+      | Slice(_)
+      | ScatterSlice(_)) {
       steps.push({
         result: i,
         root: i,
@@ -211,7 +216,15 @@ fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
   let mut partials = 0
   let mut dispatches = 0
   for step in steps {
-    let size = product(self.nodes[step.result].shape)
+    let result = self.nodes[step.result]
+    let elements = product(result.shape)
+    // The plugin allocator counts 32-bit words. An odd half count needs
+    // one tail word. Avoid adding one to a possibly maximal Int32.
+    let size = if result.op is Pack(_) {
+      elements / 2 + elements % 2
+    } else {
+      elements
+    }
     if size != 0 {
       dispatches += 1
     }

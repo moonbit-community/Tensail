@@ -24,6 +24,7 @@ pub fn compile(
   input : ArrayView[@tensail.Dim],
   mode~ : Mode = Eval,
   capacity~ : Int32 = 8,
+  autocast? : DType,
 ) -> CompiledModule raise TensorError {
   let params = model.parameters().copy()
   let spec = [input.to_owned()]
@@ -35,6 +36,10 @@ pub fn compile(
     xs => [model.forward(xs[0], mode)],
     capacity~,
   )
+  let program = match autocast {
+    None => program
+    Some(dtype) => program.autocast(dtype)
+  }
   { params, program, mode, uploaded: Array::make(params.length(), None), }
 }
 

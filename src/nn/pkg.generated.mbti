@@ -10,7 +10,7 @@ import {
 // Values
 pub fn binary_cross_entropy_with_logits(@tensail.Tensor, @tensail.Tensor, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
 
-pub fn compile(&Module, ArrayView[@tensail.Dim], mode? : Mode, capacity? : Int32) -> CompiledModule raise @tensail.TensorError
+pub fn compile(&Module, ArrayView[@tensail.Dim], mode? : Mode, capacity? : Int32, autocast? : @tensail.DType) -> CompiledModule raise @tensail.TensorError
 
 pub fn cross_entropy(@tensail.Tensor, @tensail.Indices, label_smoothing? : Double, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
 
