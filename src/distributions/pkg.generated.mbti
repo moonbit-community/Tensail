@@ -1,0 +1,39 @@
+// Generated file, DON'T EDIT IT
+package "ZSeanYves/tensail/distributions"
+
+import {
+  "ZSeanYves/tensail",
+  "moonbitlang/core/random",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Categorical {
+  log_probs : @tensail.Tensor
+}
+pub fn Categorical::Categorical(@tensail.Tensor, mask? : @tensail.Mask) -> Self raise @tensail.TensorError
+pub fn Categorical::batch_shape(Self) -> Array[Int32]
+pub fn Categorical::entropy(Self) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Categorical::kl_divergence(Self, Self) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Categorical::log_prob(Self, @tensail.Indices) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Categorical::mode(Self) -> @tensail.Indices raise @tensail.TensorError
+pub fn Categorical::sample(Self, rng? : @random.Rand) -> @tensail.Indices raise @tensail.TensorError
+
+pub struct Normal {
+  loc : @tensail.Tensor
+  scale : @tensail.Tensor
+}
+pub fn Normal::Normal(@tensail.Tensor, @tensail.Tensor) -> Self raise @tensail.TensorError
+pub fn Normal::entropy(Self) -> @tensail.Tensor
+pub fn Normal::kl_divergence(Self, Self) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Normal::log_prob(Self, @tensail.Tensor) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Normal::rsample(Self, rng? : @random.Rand) -> @tensail.Tensor raise @tensail.TensorError
+pub fn Normal::rsample_tanh(Self, rng? : @random.Rand) -> (@tensail.Tensor, @tensail.Tensor) raise @tensail.TensorError
+pub fn Normal::sample(Self, rng? : @random.Rand) -> @tensail.Tensor raise @tensail.TensorError
+
+// Type aliases
+
+// Traits

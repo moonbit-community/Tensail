@@ -20,8 +20,8 @@ fn Agent::collect(
   let samples = []
   for i in 0..<count {
     let observation = state.observe()
-    let (lp, v) = self.forward(@ts.tensor(observation, [1, 4]), Eval)
-    let action = if rng.double() < @math.exp(lp.at([0, 0])) { 0 } else { 1 }
+    let (policy, v) = self.forward(@ts.tensor(observation, [1, 4]), Eval)
+    let action = policy.sample(rng~).at([0])
     let next = state.advance(action)
     let failed = next.failed()
     let truncated = next.elapsed == HORIZON
@@ -39,7 +39,7 @@ fn Agent::collect(
     samples.push({
       observation,
       action,
-      logp: lp.at([0, action]),
+      logp: policy.log_probs.at([0, action]),
       value: v.item(),
       boundary,
     })
@@ -82,9 +82,7 @@ fn minibatch(
   let observations = @ts.generate([n, 4], i => {
     samples[order[i / 4]].observation[i % 4]
   })
-  let actions = @ts.indices(Array::makei(n, i => samples[order[i]].action), [
-    n, 1,
-  ])
+  let actions = @ts.indices(Array::makei(n, i => samples[order[i]].action), [n])
   let old_logp = @ts.generate([n, 1], i => samples[order[i]].logp)
   let adv = @ts.generate([n, 1], i => gae[order[i]])
   let returns = @ts.generate([n, 1], i => {

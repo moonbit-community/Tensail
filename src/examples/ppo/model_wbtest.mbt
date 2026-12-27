@@ -7,14 +7,14 @@ fn training_batch(
 ) -> Batch raise TensorError {
   let rng = @ts.generator(99UL)
   let observations = @ts.randn([size, inputs], rng~)
-  let ids = @ts.indices(Array::makei(size, i => i % actions), [size, 1])
-  let (logp, _) = net.forward(observations, Eval)
+  let ids = @ts.indices(Array::makei(size, i => i % actions), [size])
+  let (policy, _) = net.forward(observations, Eval)
   let advantages = @ts.randn([size, 1], rng~)
   let returns = @ts.randn([size, 1], rng~)
   {
     observations,
     actions: ids,
-    old_logp: logp.gather(1, ids),
+    old_logp: policy.log_prob(ids).unsqueeze(-1),
     advantages,
     returns,
   }

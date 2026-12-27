@@ -279,3 +279,14 @@ fn Layout::reshape_view(self : Layout, shape : Array[Int32]) -> Layout? {
   }
   Some(Layout::view(shape, strides, self.offset))
 }
+
+///|
+/// Validate two shapes and return their right-aligned broadcast result.
+pub fn broadcast_shapes(
+  a : ArrayView[Int32],
+  b : ArrayView[Int32],
+) -> Array[Int32] raise TensorError {
+  ignore(checked_numel(a))
+  ignore(checked_numel(b))
+  broadcast_shape(a, b)
+}

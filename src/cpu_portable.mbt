@@ -53,7 +53,11 @@ fn native_triangular(
 }
 
 ///|
-fn metal_threshold() -> Int { 0 }
+fn metal_threshold() -> Int32 {
+  0
+}
 
 ///|
-fn metal_count(_fallback : Bool) -> Int64 { 0L }
+fn metal_count(_fallback : Bool) -> Int64 {
+  0L
+}

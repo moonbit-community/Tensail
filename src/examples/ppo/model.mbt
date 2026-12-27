@@ -36,10 +36,10 @@ fn Agent::forward(
   self : Agent,
   x : Tensor,
   mode : @nn.Mode,
-) -> (Tensor, Tensor) raise TensorError {
+) -> (@dist.Categorical, Tensor) raise TensorError {
   let hidden = self.encoder.forward(x, mode)
   (
-    self.policy.forward(hidden, mode).log_softmax(),
+    @dist.Categorical(self.policy.forward(hidden, mode)),
     self.value.forward(hidden, mode),
   )
 }
@@ -55,14 +55,14 @@ priv struct Batch {
 
 ///|
 fn Agent::loss(self : Agent, batch : Batch) -> Tensor raise TensorError {
-  let (logp, values) = self.forward(batch.observations, Train)
-  let chosen = logp.gather(1, batch.actions)
+  let (policy_dist, values) = self.forward(batch.observations, Train)
+  let chosen = policy_dist.log_prob(batch.actions).unsqueeze(-1)
   let ratio = chosen.sub(batch.old_logp).exp()
   let plain = ratio.mul(batch.advantages)
   let clipped = ratio.clamp(0.8, 1.2).mul(batch.advantages)
   let policy = plain.minimum(clipped).mean().neg()
   let value = @nn.mse_loss(values, batch.returns).scale(0.5)
-  let entropy = logp.exp().mul(logp).sum(axis=1).mean().neg()
+  let entropy = policy_dist.entropy().mean()
   policy.add(value).sub(entropy.scale(0.01))
 }
 

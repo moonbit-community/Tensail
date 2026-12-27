@@ -1,0 +1,5 @@
+import {
+  "ZSeanYves/tensail" @ts,
+  "moonbitlang/core/double",
+  "moonbitlang/core/random",
+}

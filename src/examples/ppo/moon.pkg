@@ -1,6 +1,7 @@
 import {
   "ZSeanYves/tensail" @ts,
   "ZSeanYves/tensail/nn",
+  "ZSeanYves/tensail/distributions" @dist,
   "ZSeanYves/tensail/optim",
   "moonbitlang/core/math",
   "moonbitlang/core/random",

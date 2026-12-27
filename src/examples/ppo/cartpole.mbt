@@ -68,8 +68,8 @@ fn Agent::evaluate(
   for _ in 0..<episodes {
     let mut state = reset(rng)
     while !state.failed() && state.elapsed < HORIZON {
-      let (logp, _) = self.forward(@ts.tensor(state.observe(), [1, 4]), Eval)
-      state = state.advance(logp.argmax().at([]))
+      let (policy, _) = self.forward(@ts.tensor(state.observe(), [1, 4]), Eval)
+      state = state.advance(policy.mode().at([0]))
     }
     total += state.elapsed
   }

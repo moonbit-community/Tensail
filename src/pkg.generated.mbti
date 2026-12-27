@@ -13,6 +13,8 @@ pub fn arange(Int32, start? : Int32, step? : Int32, dtype? : DType, requires_gra
 
 pub let blas_backend : BlasBackend
 
+pub fn broadcast_shapes(ArrayView[Int32], ArrayView[Int32]) -> Array[Int32] raise TensorError
+
 pub fn cat(ArrayView[Tensor], axis? : Int32) -> Tensor raise TensorError
 
 pub fn causal_mask(Int32, Int32, diagonal? : Int32) -> Mask raise TensorError
@@ -89,6 +91,7 @@ type Indices
 pub fn Indices::at(Self, ArrayView[Int32]) -> Int32 raise TensorError
 pub fn Indices::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Indices::numel(Self) -> Int32
+pub fn Indices::one_hot(Self, Int32, dtype? : DType) -> Tensor raise TensorError
 pub fn Indices::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Indices::shape(Self) -> Array[Int32]
 pub fn Indices::to_array(Self) -> Array[Int32]
@@ -177,6 +180,7 @@ pub fn Tensor::min(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorErr
 pub fn Tensor::min_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::minimum(Self, Self) -> Self raise TensorError
 pub fn Tensor::mul(Self, Self) -> Self raise TensorError
+pub fn Tensor::multinomial(Self, Int32, rng? : @random.Rand) -> Indices raise TensorError
 pub fn Tensor::narrow(Self, Int32, Int32, Int32) -> Self raise TensorError
 pub fn Tensor::nbytes(Self) -> Int64
 pub fn Tensor::ne(Self, Self) -> Mask raise TensorError
