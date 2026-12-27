@@ -1,4 +1,8 @@
 ///|
+/// A Float32 or Float64 tile occupies 8 or 16 KiB, respectively.
+const CPU_TILE_ELEMENTS : Int32 = 2048
+
+///|
 /// The compiler specializes these kernels once per physical element type.
 priv trait Real: Add + Sub + Mul + Div + Compare {
   fn widen(Self) -> Double
@@ -77,52 +81,71 @@ fn[T : Real] zip_kernel(
   for base = 0; base < n; base = base + block {
     let ax = a.position(base)
     let by = b.position(base)
-    if sa == 1 && sb == 1 {
-      // Select once per run so the native compiler sees straight-line loops.
-      match op {
-        Plus =>
-          for j in 0..<block {
-            dest.unsafe_set(
-              base + j,
-              lhs.unsafe_get(ax + j) + rhs.unsafe_get(by + j),
-            )
-          }
-        Minus =>
-          for j in 0..<block {
-            dest.unsafe_set(
-              base + j,
-              lhs.unsafe_get(ax + j) - rhs.unsafe_get(by + j),
-            )
-          }
-        Times =>
-          for j in 0..<block {
-            dest.unsafe_set(
-              base + j,
-              lhs.unsafe_get(ax + j) * rhs.unsafe_get(by + j),
-            )
-          }
-        Divide =>
-          for j in 0..<block {
-            dest.unsafe_set(
-              base + j,
-              lhs.unsafe_get(ax + j) / rhs.unsafe_get(by + j),
-            )
-          }
-      }
-    } else {
-      for j in 0..<block {
-        dest.unsafe_set(
-          base + j,
-          binary_value(
-            op,
-            lhs.unsafe_get(ax + j * sa),
-            rhs.unsafe_get(by + j * sb),
-          ),
-        )
-      }
-    }
+    zip_span(op, lhs, ax, sa, rhs, by, sb, dest, base, block)
   }
   out
+}
+
+///|
+/// Each span lies within a single verified layout run. Inputs may alias
+/// each other. The destination always has separate storage.
+#inline
+fn[T : Real] zip_span(
+  op : Binary,
+  lhs : MutArrayView[T],
+  ax : Int32,
+  sa : Int32,
+  rhs : MutArrayView[T],
+  by : Int32,
+  sb : Int32,
+  dest : MutArrayView[T],
+  base : Int32,
+  block : Int32,
+) -> Unit {
+  if sa == 1 && sb == 1 {
+    // Select once per run so the native compiler sees straight-line loops.
+    match op {
+      Plus =>
+        for j in 0..<block {
+          dest.unsafe_set(
+            base + j,
+            lhs.unsafe_get(ax + j) + rhs.unsafe_get(by + j),
+          )
+        }
+      Minus =>
+        for j in 0..<block {
+          dest.unsafe_set(
+            base + j,
+            lhs.unsafe_get(ax + j) - rhs.unsafe_get(by + j),
+          )
+        }
+      Times =>
+        for j in 0..<block {
+          dest.unsafe_set(
+            base + j,
+            lhs.unsafe_get(ax + j) * rhs.unsafe_get(by + j),
+          )
+        }
+      Divide =>
+        for j in 0..<block {
+          dest.unsafe_set(
+            base + j,
+            lhs.unsafe_get(ax + j) / rhs.unsafe_get(by + j),
+          )
+        }
+    }
+  } else {
+    for j in 0..<block {
+      dest.unsafe_set(
+        base + j,
+        binary_value(
+          op,
+          lhs.unsafe_get(ax + j * sa),
+          rhs.unsafe_get(by + j * sb),
+        ),
+      )
+    }
+  }
 }
 
 ///|
@@ -245,6 +268,7 @@ priv enum ScalarOp {
   Shift(Double)
   Rectify
   Root
+  Squared
 }
 
 ///|
@@ -260,43 +284,62 @@ fn[T : Real] scalar_kernel(
   let (block, stride) = layout.run()
   for base = 0; base < layout.len; base = base + block {
     let start = layout.position(base)
-    match op {
-      Scale(factor) =>
-        for i in 0..<block {
-          dst.unsafe_set(
-            base + i,
-            T::narrow(src.unsafe_get(start + i * stride).widen() * factor),
-          )
-        }
-      Shift(delta) =>
-        for i in 0..<block {
-          dst.unsafe_set(
-            base + i,
-            T::narrow(src.unsafe_get(start + i * stride).widen() + delta),
-          )
-        }
-      Rectify =>
-        for i in 0..<block {
-          let v = src.unsafe_get(start + i * stride)
-          dst.unsafe_set(
-            base + i,
-            if v < T::narrow(0.0) {
-              T::narrow(0.0)
-            } else {
-              v
-            },
-          )
-        }
-      Root =>
-        for i in 0..<block {
-          dst.unsafe_set(
-            base + i,
-            T::narrow(src.unsafe_get(start + i * stride).widen().sqrt()),
-          )
-        }
-    }
+    scalar_span(op, src, start, stride, dst, base, block)
   }
   out
+}
+
+///|
+#inline
+fn[T : Real] scalar_span(
+  op : ScalarOp,
+  src : MutArrayView[T],
+  start : Int32,
+  stride : Int32,
+  dst : MutArrayView[T],
+  base : Int32,
+  block : Int32,
+) -> Unit {
+  match op {
+    Scale(factor) =>
+      for i in 0..<block {
+        dst.unsafe_set(
+          base + i,
+          T::narrow(src.unsafe_get(start + i * stride).widen() * factor),
+        )
+      }
+    Shift(delta) =>
+      for i in 0..<block {
+        dst.unsafe_set(
+          base + i,
+          T::narrow(src.unsafe_get(start + i * stride).widen() + delta),
+        )
+      }
+    Rectify =>
+      for i in 0..<block {
+        let v = src.unsafe_get(start + i * stride)
+        dst.unsafe_set(
+          base + i,
+          if v < T::narrow(0.0) {
+            T::narrow(0.0)
+          } else {
+            v
+          },
+        )
+      }
+    Root =>
+      for i in 0..<block {
+        dst.unsafe_set(
+          base + i,
+          T::narrow(src.unsafe_get(start + i * stride).widen().sqrt()),
+        )
+      }
+    Squared =>
+      for i in 0..<block {
+        let v = src.unsafe_get(start + i * stride)
+        dst.unsafe_set(base + i, v * v)
+      }
+  }
 }
 
 ///|

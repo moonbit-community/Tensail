@@ -37,10 +37,7 @@ priv enum Operation {
 
 ///|
 priv enum Pointwise {
-  MultiplyBy(Double)
-  AddScalar(Double)
-  Square
-  Relu
+  Scalar(ScalarOp)
   Tanh
   Sigmoid
   Silu
@@ -49,7 +46,6 @@ priv enum Pointwise {
   Positive
   Exp
   Log
-  Sqrt
 }
 
 ///|
@@ -138,25 +134,25 @@ fn Expr::pointwise(self : Expr, op : Pointwise) -> Expr {
 ///|
 /// Multiply every element by a scalar.
 pub fn Expr::scale(self : Expr, factor : Double) -> Expr {
-  self.pointwise(MultiplyBy(factor))
+  self.pointwise(Scalar(Scale(factor)))
 }
 
 ///|
 /// Add a scalar to every element.
 pub fn Expr::shift(self : Expr, delta : Double) -> Expr {
-  self.pointwise(AddScalar(delta))
+  self.pointwise(Scalar(Shift(delta)))
 }
 
 ///|
 /// Elementwise square.
 pub fn Expr::square(self : Expr) -> Expr {
-  self.pointwise(Square)
+  self.pointwise(Scalar(Squared))
 }
 
 ///|
 /// Rectified linear unit.
 pub fn Expr::relu(self : Expr) -> Expr {
-  self.pointwise(Relu)
+  self.pointwise(Scalar(Rectify))
 }
 
 ///|
@@ -198,7 +194,7 @@ pub fn Expr::log(self : Expr) -> Expr {
 ///|
 /// Square root.
 pub fn Expr::sqrt(self : Expr) -> Expr {
-  self.pointwise(Sqrt)
+  self.pointwise(Scalar(Root))
 }
 
 ///|

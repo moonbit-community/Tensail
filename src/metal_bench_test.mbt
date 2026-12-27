@@ -49,7 +49,9 @@ test "five bandwidth-bound operations with a row bias and a residual" (
   let a = try! g.input(x.shape())
   let b0 = try! g.input(v.shape())
   let y = try! a.add(b0).scale(0.75).shift(0.25).relu().mul(a)
-  measure_graph(b, "map", try! g.compile([y]), [x, v])
+  let p = try! g.compile([y])
+  b.bench(name="map host plan", () => b.keep(try! p.run([x, v])))
+  measure_graph(b, "map", p, [x, v])
 }
 
 ///|

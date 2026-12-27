@@ -179,7 +179,7 @@ fn[T : Real] transform_tiles(
   op : Smooth,
   transform : (FixedArray[T], FixedArray[T], Int32, Int32) -> Bool,
 ) -> FixedArray[T]? {
-  let size = n.min(2048)
+  let size = n.min(CPU_TILE_ELEMENTS)
   let is_gelu = op.gaussian()
   let out = T::unsafe_output(n)
   let scratch = T::unsafe_output(size)

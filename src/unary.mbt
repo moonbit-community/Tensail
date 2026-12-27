@@ -30,11 +30,7 @@ pub fn Tensor::abs(self : Tensor) -> Tensor {
 /// Elementwise square.
 pub fn Tensor::square(self : Tensor) -> Tensor {
   let x = self.detach()
-  let buf = match self.buf {
-    Singles(s) => Singles(zip_kernel(Times, s, self.layout, s, self.layout))
-    Doubles(d) => Doubles(zip_kernel(Times, d, self.layout, d, self.layout))
-  }
-  dense(buf, self.layout.shape).with_parent(self, g => g.mul(x).scale(2.0))
+  self.scalar_op(Squared).with_parent(self, g => g.mul(x).scale(2.0))
 }
 
 ///|

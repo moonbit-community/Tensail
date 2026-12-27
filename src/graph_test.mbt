@@ -169,3 +169,56 @@ test "dense graph reshapes alias through branches and never steal live storage" 
     compare_metal(plan, [])
   }
 }
+
+///|
+test "CPU tiles respect flipped, broadcast and non-aligned runs without changing snapshots" {
+  let g = @tensail.Graph()
+  let x = g.input([2, 1, 2053])
+  let b = g.input([3, 1])
+  let v = g.input([2053])
+  let y = x.sub(b).scale(0.25).shift(0.125).relu()
+  let out = y.square().add(v).sqrt().div(b).mul(x)
+  let p = g.compile([y, out, out.add(y).shift(-1), x])
+  for dtype in [@tensail.F32, F64] {
+    let a = @tensail.generate(x.shape(), i => (i % 31 - 8).to_double(), dtype~).flip(
+      -1,
+    )
+    let offset = @tensail.tensor([1, 2, 4], b.shape(), dtype~).flip(0)
+    let vec = @tensail.ones([2060], dtype~).narrow(0, 5, 2053)
+    let snapshot = a.to_array()
+    let inputs = [a, offset, vec]
+    let tiled = p.run(inputs)
+    let plain = p.run(inputs, fuse=false)
+    let eager = p.run(inputs.map(t => t.track()))
+    for i, t in tiled {
+      assert_eq(t.shape(), eager[i].shape())
+      assert_eq(t.to_array(), plain[i].to_array())
+      assert_eq(t.to_array(), eager[i].to_array())
+    }
+    assert_true(tiled[3].shares_storage(a))
+    assert_false(tiled[0].shares_storage(a))
+    assert_false(tiled[0].shares_storage(tiled[1]))
+    assert_eq(a.to_array(), snapshot)
+    assert_true(eager[1].requires_grad())
+    assert_false(tiled[1].requires_grad())
+  }
+}
+
+///|
+test "host fusion stops at shape changes, shared edges and returned views" {
+  let g = @tensail.Graph()
+  let x = g.input([1025])
+  let y = x.shift(1).scale(2)
+  let view = y.reshape([1, -1])
+  let first = y.mul(y).add(x)
+  let b = g.input([2, 1])
+  let second = first.shift(3).mul(b).add(view).relu()
+  let plan = g.compile([second, view])
+  let t = @tensail.arange(1025)
+  let v = @tensail.tensor([0.25, -0.5], [2, 1])
+  let out = plan.run([t, v])
+  let reference = t.shift(1).scale(2)
+  let result = reference.square().add(t).shift(3).mul(v).add(reference).relu()
+  assert_eq(out[1].to_array(), reference.to_array())
+  assert_eq(out[0].to_array(), result.to_array())
+}

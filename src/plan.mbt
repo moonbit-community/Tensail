@@ -90,10 +90,10 @@ fn Plan::check_input(
 ///|
 fn Pointwise::eval(self : Pointwise, x : Tensor) -> Tensor {
   match self {
-    MultiplyBy(value) => x.scale(value)
-    AddScalar(value) => x.shift(value)
-    Square => x.square()
-    Relu => x.relu()
+    Scalar(Scale(value)) => x.scale(value)
+    Scalar(Shift(value)) => x.shift(value)
+    Scalar(Squared) => x.square()
+    Scalar(Rectify) => x.relu()
     Tanh => x.tanh()
     Sigmoid => x.sigmoid()
     Silu => x.silu()
@@ -102,7 +102,7 @@ fn Pointwise::eval(self : Pointwise, x : Tensor) -> Tensor {
     Positive => x.map_raw(v => if v > 0.0 { 1.0 } else { 0.0 })
     Exp => x.exp()
     Log => x.log()
-    Sqrt => x.sqrt()
+    Scalar(Root) => x.sqrt()
   }
 }
 
@@ -140,31 +140,44 @@ fn Instruction::eval(
 }
 
 ///|
-/// Run with the ordinary tensor kernels, retaining eager gradient edges.
-/// Release each intermediate once its last consumer has run. Saved tensors
-/// for backward and user-visible outputs keep their own references.
+/// Execute on host tensors. Untracked plans can tile arithmetic chains
+/// through a single scratch buffer. Tracked inputs preserve eager gradient
+/// edges. Pass fuse=false to replay one operation at a time.
 pub fn Plan::run(
   self : Plan,
   inputs : ArrayView[Tensor],
+  fuse~ : Bool = true,
 ) -> Array[Tensor] raise TensorError {
   self.check_count(inputs.length())
   let values = Array::make(self.nodes.length(), None)
+  let mut tracking = false
   for i, x in inputs {
     self.check_input(i, x.layout.shape)
     check_dtype(inputs[0], x)
+    tracking = tracking || x.requires_grad()
     values[i] = Some(x)
   }
   let dtype = if inputs.is_empty() { F32 } else { inputs[0].dtype() }
   let remaining = self.uses.copy()
-  for i in self.input_count..<self.nodes.length() {
-    let node = self.nodes[i]
-    values[i] = Some(node.eval(values, dtype))
-    for arg in node.args {
-      remaining[arg] -= 1
-      if remaining[arg] == 0 {
-        values[arg] = None
+  let mut i = self.input_count
+  while i < self.nodes.length() {
+    let end = if tracking || !fuse { i } else { self.chain_end(i) }
+    values[end] = Some(
+      if i == end {
+        self.nodes[i].eval(values, dtype)
+      } else {
+        run_chain(self.nodes[i:end + 1], values, dtype)
+      },
+    )
+    for j in i..<(end + 1) {
+      for arg in self.nodes[j].args {
+        remaining[arg] -= 1
+        if remaining[arg] == 0 {
+          values[arg] = None
+        }
       }
     }
+    i = end + 1
   }
   self.outputs.map(i => values[i].unwrap())
 }

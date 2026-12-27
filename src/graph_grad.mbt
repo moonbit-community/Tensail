@@ -156,10 +156,10 @@ fn Pointwise::pullback(
   g : Expr,
 ) -> Expr raise TensorError {
   match self {
-    MultiplyBy(v) => g.scale(v)
-    AddScalar(_) => g
-    Square => g.mul(x).scale(2)
-    Relu => g.mul(x.pointwise(Positive))
+    Scalar(Scale(v)) => g.scale(v)
+    Scalar(Shift(_)) => g
+    Scalar(Squared) => g.mul(x).scale(2)
+    Scalar(Rectify) => g.mul(x.pointwise(Positive))
     Tanh => g.mul(y.square().scale(-1).shift(1))
     Sigmoid => g.mul(y).mul(y.scale(-1).shift(1))
     Silu => {
@@ -169,7 +169,7 @@ fn Pointwise::pullback(
     Gelu => g.mul(x.pointwise(GeluSlope))
     Exp => g.mul(y)
     Log => g.div(x)
-    Sqrt => g.div(y.scale(2))
+    Scalar(Root) => g.div(y.scale(2))
     GeluSlope | Positive =>
       raise GradientError("only first-order gradients are supported")
   }

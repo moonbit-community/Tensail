@@ -22,10 +22,10 @@ fn metal_literal(value : Double) -> String {
 ///|
 fn Pointwise::metal_expr(self : Pointwise, x : String) -> String {
   match self {
-    MultiplyBy(v) => "\{x} * \{metal_literal(v)}"
-    AddScalar(v) => "\{x} + \{metal_literal(v)}"
-    Square => "\{x} * \{x}"
-    Relu => "\{x} < 0.0f ? 0.0f : \{x}"
+    Scalar(Scale(v)) => "\{x} * \{metal_literal(v)}"
+    Scalar(Shift(v)) => "\{x} + \{metal_literal(v)}"
+    Scalar(Squared) => "\{x} * \{x}"
+    Scalar(Rectify) => "\{x} < 0.0f ? 0.0f : \{x}"
     Positive => "\{x} > 0.0f ? 1.0f : 0.0f"
     Tanh => "tanh(\{x})"
     Sigmoid => "logistic(\{x})"
@@ -34,7 +34,7 @@ fn Pointwise::metal_expr(self : Pointwise, x : String) -> String {
     GeluSlope => "gelu_slope(\{x})"
     Exp => "exp(\{x})"
     Log => "log(\{x})"
-    Sqrt => "sqrt(\{x})"
+    Scalar(Root) => "sqrt(\{x})"
   }
 }
 

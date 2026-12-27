@@ -194,7 +194,7 @@ pub fn Plan::input_shapes(Self) -> Array[Array[Int32]]
 pub fn Plan::metal(Self, fuse? : Bool) -> MetalPlan raise TensorError
 pub fn Plan::metal_summary(Self, fuse? : Bool) -> MetalSummary
 pub fn Plan::output_shapes(Self) -> Array[Array[Int32]]
-pub fn Plan::run(Self, ArrayView[Tensor]) -> Array[Tensor] raise TensorError
+pub fn Plan::run(Self, ArrayView[Tensor], fuse? : Bool) -> Array[Tensor] raise TensorError
 
 type Tensor
 pub fn Tensor::abs(Self) -> Self
