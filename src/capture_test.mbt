@@ -213,3 +213,54 @@ test "captured axis softmax and multiple reductions rebind independently of samp
     assert_close(gpu[1].download(), second.to_array())
   }
 }
+
+///|
+test "causal softmax uses rectangular rows, handles empty prefixes and never captures arbitrary masks" {
+  let x = @tensail.arange(30).scale(0.25).reshape([2, 5, 3]).t().track()
+  let seed = @tensail.randn(x.shape(), rng=@tensail.generator(942UL))
+  for diagonal in [-2147483648, -1, 0, 2, 2147483647] {
+    let mask = @tensail.causal_mask(3, 5, diagonal~)
+    let want = x.masked_softmax(mask)
+    let grad = want.backward(seed~).get(x)
+    let actual = x.causal_softmax(diagonal~)
+    assert_close(actual, want.to_array())
+    assert_close(actual.backward(seed~).get(x), grad.to_array())
+    let p = @tensail.capture([x], xs => [xs[0].causal_softmax(diagonal~)])
+    let joint = p.with_gradients([0], seed=true)
+    check_plan_outputs(joint, [x, seed], [want, grad])
+  }
+  for dtype in [@tensail.F16, BF16, F64] {
+    let a = x.cast(dtype)
+    let want = a.masked_softmax(@tensail.causal_mask(3, 5))
+    assert_close(a.causal_softmax(), want.to_array())
+  }
+  let bad = @tensail.ones([4])
+  assert_true(failure(() => bad.causal_softmax()) is @tensail.ShapeError(_))
+  assert_true(
+    failure(() => {
+      @tensail.capture([x], xs => {
+        [xs[0].masked_softmax(@tensail.causal_mask(3, 5))]
+      })
+    })
+    is @tensail.CaptureError(_),
+  )
+}
+
+///|
+test "causal softmax masks invalid logits before normalization and fuses adjacent maps" {
+  let x = @tensail.tensor(
+    [1, @double.not_a_number, @double.neg_infinity, @double.neg_infinity],
+    [2, 2],
+  )
+  let g = @tensail.Graph()
+  let y = g.input(x.shape()).scale(0.5).causal_softmax().shift(1)
+  let p = g.compile([y])
+  assert_eq(p.metal_summary().steps, 1)
+  check_plan_outputs(p, [x], [@tensail.tensor([2, 1, 1, 1], x.shape())])
+  for shape in [[2, 0, 7], [2, 3, 0]] {
+    let empty = @tensail.Graph()
+    let y = empty.input(shape).causal_softmax()
+    let t = @tensail.zeros(shape)
+    check_plan_outputs(empty.compile([y]), [t], [t])
+  }
+}

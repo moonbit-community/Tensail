@@ -32,6 +32,7 @@ priv enum Normalization {
   Probabilities
   LogProbabilities
   Masked
+  Causal(Int32)
 }
 
 ///|
@@ -45,13 +46,10 @@ fn Tensor::normalize(
     return self
   }
   if recording.val is Some(r) {
-    guard !(kind is Masked) else {
-      raise CaptureError("capture requires an unmasked softmax")
-    }
     let swap = a != self.rank().max(1) - 1
     let input = r.require(self)
     let x = if swap { input.transpose(a, -1) } else { input }
-    let y = if kind is LogProbabilities { x.log_softmax() } else { x.softmax() }
+    let y = x.graph.record(Softmax(kind), [x.id], x.dims())
     let expr = if swap { y.transpose(a, -1) } else { y }
     return recorded(r.eager(() => self.normalize(axis, kind)), expr)
   }
@@ -59,15 +57,16 @@ fn Tensor::normalize(
     return self.cast(F32).normalize(a, kind).cast(fmt.dtype())
   }
   let axes = if self.rank() == 0 { [] } else { [a] }
-  let result = if self.is_contiguous() && a == self.rank() - 1 {
-    self.softmax_rows(self.layout.shape[a], kind)
+  let result = if a == self.rank() - 1 &&
+    (kind is Causal(_) || self.is_contiguous()) {
+    self.contiguous().softmax_rows(kind)
   } else {
     let p = partition(self, axes)
     match kind {
       LogProbabilities => p.shifted.sub(p.total.log())
       Probabilities => p.weights.div(p.total)
       // The probabilities and pullback of a fully masked slice are zero.
-      Masked =>
+      Masked | Causal(_) =>
         p.weights.div(p.total.map_raw(v => if v == 0.0 { 1.0 } else { v }))
     }
   }
@@ -99,6 +98,25 @@ pub fn Tensor::log_softmax(
   axis~ : Int32 = -1,
 ) -> Tensor raise TensorError {
   self.normalize(axis, LogProbabilities)
+}
+
+///|
+fn check_causal_rank(rank : Int32) -> Unit raise TensorError {
+  guard rank >= 2 else {
+    raise ShapeError("causal softmax requires [..., queries, keys]")
+  }
+}
+
+///|
+/// Normalize the last axis over keys with key - query <= diagonal.
+/// With diagonal=0 the mask starts at the upper left. Fully excluded
+/// rows return zero probabilities and zero gradients.
+pub fn Tensor::causal_softmax(
+  self : Tensor,
+  diagonal~ : Int32 = 0,
+) -> Tensor raise TensorError {
+  check_causal_rank(self.rank())
+  self.normalize(-1, Causal(diagonal))
 }
 
 ///|
@@ -140,6 +158,7 @@ pub fn Tensor::masked_softmax(
   mask : Mask,
   axis~ : Int32 = -1,
 ) -> Tensor raise TensorError {
+  capture_forbidden("use causal_softmax for a structural mask during capture")
   let allowed = mask.broadcast_to(self.layout.shape)
   self
   .masked_fill(allowed.invert(), @double.neg_infinity)

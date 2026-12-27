@@ -26,18 +26,14 @@ pub fn scaled_dot_product_attention(
     raise @tensail.InvalidArgument("attention scale must be finite")
   }
   let scores = query.scale(factor).matmul(key.t())
-  let allowed = if causal {
-    let triangle = @tensail.causal_mask(query.size(-2), key.size(-2))
-    match mask {
-      Some(m) => Some(triangle.logical_and(m))
-      None => Some(triangle)
+  let weights = match (mask, causal) {
+    (None, false) => scores.softmax()
+    (None, true) => scores.causal_softmax()
+    (Some(m), false) => scores.masked_softmax(m)
+    (Some(m), true) => {
+      let triangle = @tensail.causal_mask(query.size(-2), key.size(-2))
+      scores.masked_softmax(triangle.logical_and(m))
     }
-  } else {
-    mask
-  }
-  let weights = match allowed {
-    Some(m) => scores.masked_softmax(m)
-    None => scores.softmax()
   }
   let sampled = match dropout {
     Some(layer) => layer.forward(weights, mode)

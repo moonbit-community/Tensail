@@ -1,27 +1,43 @@
 ///|
-/// Shift independent rows. Invalid logits still flow to the exponential, so
-/// any NaN propagates to its whole row. Infinite anchors are handled by the
-/// same rule as in logsumexp.
+/// Shift each permitted row prefix before exponentiating. Causal positions
+/// beyond the prefix are never read, even if their logits contain NaNs.
 fn[T : Real] shift_rows(
   input : FixedArray[T],
-  offset : Int32,
-  n : Int32,
+  layout : Layout,
   width : Int32,
+  kind : Normalization,
 ) -> FixedArray[T] {
+  let { offset, len: n, shape, .. } = layout
   let result = T::unsafe_output(n)
   let src = input.mut_view()
   let dst = result.mut_view()
   for base = 0; base < n; base = base + width {
+    let limit = if kind is Causal(diagonal) {
+      let q = base / width % shape[shape.length() - 2]
+      // Widen before adding an arbitrary signed diagonal.
+      (q.to_int64() + diagonal.to_int64() + 1L)
+      .max(0L)
+      .min(width.to_int64())
+      .to_int()
+    } else {
+      width
+    }
+    for i in limit..<width {
+      dst.unsafe_set(base + i, T::narrow(@double.neg_infinity))
+    }
+    if limit == 0 {
+      continue
+    }
     let start = offset + base
     let mut peak = src.unsafe_get(start)
-    for i in 1..<width {
+    for i in 1..<limit {
       let v = src.unsafe_get(start + i)
       if v > peak {
         peak = v
       }
     }
     let anchor = T::narrow(finite_anchor(peak.widen()))
-    for i in 0..<width {
+    for i in 0..<limit {
       dst.unsafe_set(base + i, src.unsafe_get(start + i) - anchor)
     }
   }
@@ -46,7 +62,7 @@ fn[T : Real] finish_rows(
       for j in base..<(base + width) {
         logits.unsafe_set(j, logits.unsafe_get(j) - ln_sum)
       }
-    } else if !(kind is Masked && total == 0.0) {
+    } else if !(kind is (Masked | Causal(_)) && total == 0.0) {
       let inv = T::narrow(1.0 / total)
       for j in base..<(base + width) {
         src.unsafe_set(j, src.unsafe_get(j) * inv)
@@ -63,15 +79,13 @@ fn[T : Real] finish_rows(
 ///|
 fn Tensor::softmax_rows(
   self : Tensor,
-  width : Int32,
   kind : Normalization,
 ) -> Tensor raise TensorError {
-  let n = self.numel()
-  let offset = self.layout.offset
   let shape = self.layout.shape
+  let width = shape[shape.length() - 1]
   let shifted = match self.buf {
-    Singles(x) => Singles(shift_rows(x, offset, n, width))
-    Doubles(x) => Doubles(shift_rows(x, offset, n, width))
+    Singles(x) => Singles(shift_rows(x, self.layout, width, kind))
+    Doubles(x) => Doubles(shift_rows(x, self.layout, width, kind))
     Compact(_, _) =>
       abort("compact logits must be widened before normalization")
   }

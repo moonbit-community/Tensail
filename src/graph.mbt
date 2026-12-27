@@ -36,7 +36,7 @@ priv enum Operation {
   Pack(Half)
   Matmul(GemmShape)
   Sum(axis~ : Int32?, keepdim~ : Bool, mean~ : Bool)
-  Softmax(log~ : Bool)
+  Softmax(Normalization)
   Normalize(suffix~ : Array[Int32], eps~ : Double, center~ : Bool)
   NormGrad(suffix~ : Array[Int32], eps~ : Double, center~ : Bool)
 }
@@ -277,13 +277,23 @@ pub fn Expr::mean(
 ///|
 /// Stable softmax along the last axis.
 pub fn Expr::softmax(self : Expr) -> Expr {
-  self.graph.record(Softmax(log=false), [self.id], self.dims())
+  self.graph.record(Softmax(Probabilities), [self.id], self.dims())
 }
 
 ///|
 /// Stable log-softmax along the last axis.
 pub fn Expr::log_softmax(self : Expr) -> Expr {
-  self.graph.record(Softmax(log=true), [self.id], self.dims())
+  self.graph.record(Softmax(LogProbabilities), [self.id], self.dims())
+}
+
+///|
+/// Normalize [..., queries, keys] over columns satisfying key - query <= diagonal.
+pub fn Expr::causal_softmax(
+  self : Expr,
+  diagonal~ : Int32 = 0,
+) -> Expr raise TensorError {
+  check_causal_rank(self.dims().length())
+  self.graph.record(Softmax(Causal(diagonal)), [self.id], self.dims())
 }
 
 ///|

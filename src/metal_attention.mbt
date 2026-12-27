@@ -5,7 +5,7 @@ fn Plan::attention_step(self : Plan, id : Int32, output : GemmShape) -> Step? {
   guard !output.ta && !output.tb else { return None }
   let node = self.nodes[id]
   let prob = node.args[0]
-  guard self.uses[prob] == 1 && self.nodes[prob].op is Softmax(log=false) else {
+  guard self.uses[prob] == 1 && self.nodes[prob].op is Softmax(Probabilities) else {
     return None
   }
   let scaled = self.nodes[prob].args[0]

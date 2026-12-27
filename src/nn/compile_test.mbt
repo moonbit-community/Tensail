@@ -32,38 +32,40 @@ test "compiled train and eval rebind tied parameters without retracing" {
 
 ///|
 test "automatic capture of multi-head attention covers different batch and sequence lengths" {
-  let m = @nn.SelfAttention(8, 2, rng=@tensail.generator(1023UL))
-  let program = @nn.compile(
-    m,
-    [Symbol("B"), Bounded("T", 1, 64), Fixed(8)],
-    mode=Train,
-  )
-  for shape in [[2, 5, 8], [1, 3, 8], [2, 5, 8]] {
-    let x = @tensail.randn(shape, rng=@tensail.generator(4321UL)).track()
-    let want = m.forward(x, Train)
-    check_values(program.forward(x), want.to_array())
-    let joint = program.prepare(x).with_gradients([0, 1, 2, 3, 4], seed=true)
-    let seed = @tensail.ones(shape)
-    let grads = want.backward(seed~)
-    let params = m.parameters().map(p => p.value())
-    let inputs = [x, ..params, seed]
-    let ys = joint.run(inputs)
-    for i, leaf in [x, ..params] {
-      check_values(ys[i + 1], grads.get(leaf).to_array())
-    }
-    if @tensail.metal_metrics() is Some(_) {
-      let gpu = joint.metal().run(inputs.map(t => t.detach().to_metal()))
-      for i, result in gpu {
-        let expected = ys[i].to_array()
-        for j, v in result.download().to_array() {
-          assert_true(
-            (v - expected[j]).abs() < 2.0e-5 * (1.0 + expected[j].abs()),
-          )
+  for causal in [false, true] {
+    let m = @nn.SelfAttention(8, 2, causal~, rng=@tensail.generator(1023UL))
+    let program = @nn.compile(
+      m,
+      [Symbol("B"), Bounded("T", 1, 64), Fixed(8)],
+      mode=Train,
+    )
+    for shape in [[2, 5, 8], [1, 3, 8], [2, 5, 8]] {
+      let x = @tensail.randn(shape, rng=@tensail.generator(4321UL)).track()
+      let want = m.forward(x, Train)
+      check_values(program.forward(x), want.to_array())
+      let joint = program.prepare(x).with_gradients([0, 1, 2, 3, 4], seed=true)
+      let seed = @tensail.ones(shape)
+      let grads = want.backward(seed~)
+      let params = m.parameters().map(p => p.value())
+      let inputs = [x, ..params, seed]
+      let ys = joint.run(inputs)
+      for i, leaf in [x, ..params] {
+        check_values(ys[i + 1], grads.get(leaf).to_array())
+      }
+      if @tensail.metal_metrics() is Some(_) {
+        let gpu = joint.metal().run(inputs.map(t => t.detach().to_metal()))
+        for i, result in gpu {
+          let expected = ys[i].to_array()
+          for j, v in result.download().to_array() {
+            assert_true(
+              (v - expected[j]).abs() < 2.0e-5 * (1.0 + expected[j].abs()),
+            )
+          }
         }
       }
     }
+    assert_eq(program.stats().misses, 2L)
   }
-  assert_eq(program.stats().misses, 2L)
 }
 
 ///|

@@ -124,6 +124,7 @@ pub fn DynamicPlan::with_gradients(Self, ArrayView[Int32], output? : Int32, seed
 type Expr
 pub fn Expr::add(Self, Self) -> Self raise TensorError
 pub fn Expr::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Expr::causal_softmax(Self, diagonal? : Int32) -> Self raise TensorError
 pub fn Expr::detach(Self) -> Self
 pub fn Expr::div(Self, Self) -> Self raise TensorError
 pub fn Expr::exp(Self) -> Self
@@ -253,6 +254,7 @@ pub fn Tensor::avg_pool2d(Self, (Int32, Int32), stride? : (Int32, Int32), paddin
 pub fn Tensor::backward(Self, seed? : Self, retain_intermediates? : Bool) -> Gradients raise TensorError
 pub fn Tensor::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::cast(Self, DType) -> Self
+pub fn Tensor::causal_softmax(Self, diagonal? : Int32) -> Self raise TensorError
 pub fn Tensor::cholesky(Self, upper? : Bool) -> Self raise TensorError
 pub fn Tensor::clamp(Self, Double, Double) -> Self raise TensorError
 pub fn Tensor::contiguous(Self) -> Self

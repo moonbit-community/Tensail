@@ -316,7 +316,7 @@ pub fn Plan::metal(
         )
       ScatterSlice(slice) => step.scatter_shader(node.shape, slice)
       Sum(axis~, mean~, ..) => step.sum_shader(self, size, axis, mean)
-      Softmax(log~) => step.softmax_shader(self, size, log, overwrite?)
+      Softmax(kind) => step.softmax_shader(self, size, kind, overwrite?)
       NormGrad(suffix~, eps~, center~) =>
         step.norm_shader(
           self,

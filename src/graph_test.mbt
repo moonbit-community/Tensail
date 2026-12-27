@@ -252,3 +252,30 @@ test "inlined blocks preserve shared inputs, constants, repeated outputs and gra
     compare_metal(plan, args)
   }
 }
+
+///|
+/// Check the host and both Metal schedules against independent tensor results.
+fn check_plan_outputs(
+  plan : @tensail.Plan,
+  inputs : Array[@tensail.Tensor],
+  expected : Array[@tensail.Tensor],
+) -> Unit raise {
+  let host = plan.run(inputs)
+  assert_eq(host.length(), expected.length())
+  for i, y in host {
+    assert_eq(y.dtype(), @tensail.F32)
+    assert_eq(y.shape(), expected[i].shape())
+    assert_close(y, expected[i].to_array(), atol=1.0e-5)
+  }
+  if @tensail.metal_metrics() is Some(_) {
+    let args = inputs.map(x => x.detach().to_metal())
+    for fuse in [false, true] {
+      let results = plan.metal(fuse~).run(args)
+      for i, result in results {
+        let y = result.download()
+        assert_eq(y.shape(), expected[i].shape())
+        assert_close(y, expected[i].to_array(), atol=1.0e-5)
+      }
+    }
+  }
+}

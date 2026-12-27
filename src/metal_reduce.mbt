@@ -151,15 +151,25 @@ fn Step::softmax_shader(
   self : Step,
   plan : Plan,
   size : Int32,
-  log : Bool,
+  kind : Normalization,
   overwrite? : Int32,
 ) -> Shader {
   let shape = plan.nodes[self.result].shape
   let width = if shape.is_empty() { 1 } else { shape[shape.length() - 1] }
   self.row_shader(plan, size / width, width, overwrite?, (params, threads) => {
     let (storage, value) = row_storage(width, threads)
-    let (save, normalizer, answer) = if log {
+    let load = "load_at(base + j\{params})"
+    let load = if kind is Causal(diagonal) {
+      let queries = shape[shape.length() - 2]
+      let d = "as_type<int>(\{diagonal.reinterpret_as_uint()}u)"
+      "int(j) - int(row % \{queries}u) <= \{d} ? \{load} : -INFINITY"
+    } else {
+      load
+    }
+    let (save, normalizer, answer) = if kind is LogProbabilities {
       ("shifted", "log(total)", "\{value} - normalizer")
+    } else if kind is (Causal(_) | Masked) {
+      ("weight", "total == 0.0f ? 0.0f : 1.0f / total", "\{value} * normalizer")
     } else {
       ("weight", "1.0f / total", "\{value} * normalizer")
     }
@@ -168,7 +178,7 @@ fn Step::softmax_shader(
       $|\{storage}
       $|float peak = -INFINITY;
       $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
-      $|    float v = load_at(base + j\{params});
+      $|    float v = \{load};
       $|    \{value} = v;
       $|    peak = max(peak, v);
       $|}

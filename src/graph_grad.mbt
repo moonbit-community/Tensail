@@ -153,10 +153,10 @@ fn Expr::pullback(
       )
     NormGrad(_) =>
       raise GradientError("only first-order gradients are supported")
-    Softmax(log~) =>
+    Softmax(kind) =>
       if self.dims().is_empty() {
         g.sub(g)
-      } else if log {
+      } else if kind is LogProbabilities {
         g.sub(self.exp().mul(g.sum(axis=-1, keepdim=true)))
       } else {
         self.mul(g.sub(g.mul(self).sum(axis=-1, keepdim=true)))

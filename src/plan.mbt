@@ -181,7 +181,7 @@ fn Instruction::eval(
       arg(0).normalize_suffix(suffix, eps, center, adjoint=arg(1))
     Normalize(suffix~, eps~, center~) =>
       arg(0).normalize_suffix(suffix, eps, center)
-    Softmax(log~) => if log { arg(0).log_softmax() } else { arg(0).softmax() }
+    Softmax(kind) => arg(0).normalize(-1, kind)
   }
 }
 
