@@ -91,11 +91,16 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
       let row = producer.op is Softmax(_) || producer.op is Normalize(_)
       let can_absorb = producer.op.is_map() ||
         (row && self.nodes[root].op.is_map())
+      // A constant or scalar scale/shift used by a broadcast (for example
+      // the seed of a mean gradient) costs less than a separate dispatch.
+      let fits = producer.shape == domain ||
+        producer.op is Fill(_) ||
+        (producer.op is Map(Scalar(_)) && product(producer.shape) == 1)
       if fuse &&
         can_absorb &&
         body.length() < MAX_STEP_OPS &&
         edges == self.uses[id] &&
-        producer.shape == domain {
+        fits {
         if row {
           // Only one collective in a group. Keep other tail dependencies
           // as bindings so the load and store functions never refer to one

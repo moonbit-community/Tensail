@@ -74,6 +74,9 @@ fn Step::sum_shader(
   } else {
     "total"
   }
+  if stride >= 8 && width >= 32 {
+    return self.column_shader(plan, rows, width, stride, answer)
+  }
   self.row_shader(plan, rows * parts, width, (params, threads) => {
     let source =
       $|uint output_id = row / \{parts}u;
@@ -85,6 +88,46 @@ fn Step::sum_shader(
       $|if (tid == 0) out[row] = \{answer};
     source
   })
+}
+
+///|
+/// Across a non-final axis, adjacent lanes should read neighboring columns.
+/// Accumulate a 32 × 8 tile, then reduce its columns in threadgroup memory.
+fn Step::column_shader(
+  self : Step,
+  plan : Plan,
+  rows : Int32,
+  width : Int32,
+  stride : Int32,
+  answer : String,
+) -> Shader {
+  let (head, params) = self.load_function(plan, plan.nodes[self.result].args[0])
+  let args = metal_arguments(self.args.length())
+  let tiles = (stride - 1) / 8 + 1
+  let parts = self.partitions
+  let source =
+    $|\{head}
+    $|kernel void tensail(\{args}, uint group [[threadgroup_position_in_grid]],
+    $|    uint tid [[thread_index_in_threadgroup]]) {
+    $|    uint tile = group / \{parts}u, split = group % \{parts}u;
+    $|    uint batch = tile / \{tiles}u;
+    $|    uint col = (tile % \{tiles}u) * 8 + tid % 8;
+    $|    uint base = batch * \{width}u * \{stride}u + col;
+    $|    float value = 0.0f;
+    $|    if (col < \{stride}u) {
+    $|        for (uint j = tid / 8 + split * 32; j < \{width}u; j += \{32 * parts}u)
+    $|            value += load_at(base + j * \{stride}u\{params});
+    $|    }
+    $|    threadgroup float partial[256];
+    $|    partial[tid] = value;
+    $|    threadgroup_barrier(mem_flags::mem_threadgroup);
+    $|    if (tid < 8 && col < \{stride}u) {
+    $|        float total = 0.0f;
+    $|        for (uint j = tid; j < 256; j += 8) total += partial[j];
+    $|        out[(batch * \{stride}u + col) * \{parts}u + split] = \{answer};
+    $|    }
+    $|}
+  { source, groups: rows / stride * tiles * parts, threads: 256, }
 }
 
 ///|

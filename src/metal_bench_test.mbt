@@ -31,7 +31,7 @@ fn measure_graph(
   )
   b.bench(name="\{name} fused round trip", () => {
     let upload = args.map(x => try! x.to_metal())
-    b.keep(try! fused.run(upload)[0].download())
+    b.keep(try! fused.run(upload).map(t => try! t.download()))
   })
 }
 
@@ -112,4 +112,65 @@ test "residual layer normalization with affine weights" (b : @bench.T) {
   let v = try! g.input(bias.shape())
   let y = try! a.add(residual).layer_norm([1024]).mul(scale).add(v)
   measure_graph(b, "norm", try! g.compile([y]), [x, r, w, bias])
+}
+
+///|
+#cfg(target="native")
+test "one full-batch GELU regression update including weight and bias gradients" (
+  b : @bench.T,
+) {
+  guard @tensail.blas_backend != Portable else { return }
+  let x = bench_input(1024, 512)
+  let w = bench_input(512, 512).scale(1.0 / 512.0.sqrt())
+  let bias = try! w.select(0, 0)
+  let target = x.scale(-0.25)
+  let rate = 0.01
+  b.bench(name="update eager", () => {
+    let weight = w.track()
+    let offset = bias.track()
+    let loss = try! x
+      .linear(weight, bias=offset)
+      .gelu()
+      .sub(target)
+      .square()
+      .mean()
+    let grads = try! loss.backward()
+    b.keep([
+      try! w.sub(grads.get(weight).scale(rate)),
+      try! bias.sub(grads.get(offset).scale(rate)),
+      loss.detach(),
+    ])
+  })
+  let g = @tensail.Graph()
+  let a = try! g.input(x.shape())
+  let weight = try! g.input(w.shape())
+  let offset = try! g.input(bias.shape())
+  let y = try! g.input(target.shape())
+  let loss = try! a.linear(weight, bias=offset).gelu().sub(y).square().mean()
+  let grad = try! g.gradients(loss, [weight, offset])
+  let next_w = try! weight.sub(grad[0].scale(rate))
+  let next_b = try! offset.sub(grad[1].scale(rate))
+  let p = try! g.compile([next_w, next_b, loss])
+  let args = [x, w, bias, target]
+  b.bench(name="update host plan", () => b.keep(try! p.run(args)))
+  measure_graph(b, "update", p, args)
+}
+
+///|
+#cfg(target="native")
+test "sum columns for a bias gradient" (b : @bench.T) {
+  for (rows, cols) in [(1024, 512), (4096, 1024)] {
+    let x = bench_input(rows, cols)
+    let name = "columns\{rows}x\{cols}"
+    b.bench(name="\{name} eager", () => b.keep(try! x.sum(axis=0)))
+    let g = @tensail.Graph()
+    let y = try! g.input(x.shape()).sum(axis=0)
+    let plan = try! g.compile([y])
+    if @tensail.metal_metrics() is Some(_) {
+      let inputs = [try! x.to_metal()]
+      let p = try! plan.metal()
+      b.keep(try! p.run(inputs))
+      b.bench(name="\{name} resident", () => b.keep(try! p.run(inputs)))
+    }
+  }
 }

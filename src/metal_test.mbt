@@ -271,3 +271,33 @@ test "Metal normalization preserves large offsets and long rows without full scr
   let tiny = g.compile([x.layer_norm([4099], eps=1.0e-100)])
   assert_true(failure(() => tiny.metal()) is @tensail.DeviceError(_))
 }
+
+///|
+test "strided column reductions mask partial tiles and merge nonuniform partitions" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  for (width, cols) in [(31, 9), (32, 8), (33, 11), (10003, 13)] {
+    let g = @tensail.Graph()
+    let shape = [2, width, cols]
+    let x = g.input(shape)
+    let b = g.input([cols])
+    let y = x.add(b).square().mean(axis=-2, keepdim=true)
+    let result = g.compile([y, x.scale(0.5).sum(axis=1)])
+    let values = @tensail.generate(shape, i => (i % 37 - 16).to_double() * 0.125)
+    let bias = @tensail.arange(cols).scale(0.0625)
+    compare_metal(result, [values, bias])
+  }
+}
+
+///|
+test "scalar seeds and broadcast fills need no intermediate Metal buffers" {
+  let g = @tensail.Graph()
+  let x = g.input([3, 17])
+  let dx = g.gradients(x.square().mean(), [x])[0]
+  let p = g.compile([dx.add(g.full([17], 0.125))])
+  let schedule = p.metal_summary()
+  assert_eq(schedule.steps, 1)
+  assert_eq(schedule.scratch_bytes, 0L)
+  if @tensail.metal_metrics() is Some(_) {
+    compare_metal(p, [@tensail.arange(51).reshape([3, 17])])
+  }
+}

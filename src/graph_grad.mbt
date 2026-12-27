@@ -127,7 +127,9 @@ fn Expr::pullback(
       } else {
         g
       }
-      d.reshape(r.keep).broadcast_to(shape)
+      // A scalar already broadcasts to every input shape.
+      let aligned = if d.dims().is_empty() { d } else { d.reshape(r.keep) }
+      aligned.broadcast_to(shape)
     }
     Normalize(suffix~, eps~, center~) =>
       self.graph.record(
