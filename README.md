@@ -1,0 +1,147 @@
+# Tensail
+
+[![CI](https://github.com/moonbit-community/Tensail/actions/workflows/ci.yml/badge.svg)](https://github.com/moonbit-community/Tensail/actions/workflows/ci.yml) · [MIT](LICENSE) · [简体中文](README.zh-CN.md)
+
+Tensail is a dense tensor and training library for MoonBit. It supports
+strided F32 and F64 tensors, first-order reverse-mode differentiation,
+neural network layers, policy distributions and checkpointable optimizers.
+The module depends only on MoonBit core.
+
+**[Tensor guide](src/README.mbt.md) · [Backend setup](docs/backends.md) · [Architecture and source study (中文)](docs/architecture.zh-CN.md) · [Measurements (中文)](docs/benchmarks.zh-CN.md)**
+
+## Run a training example
+
+Use a recent [MoonBit toolchain](https://www.moonbitlang.com/download/).
+Development and local checks used MoonBit 1.0 RC3. Native is the preferred target.
+
+```sh
+git clone https://github.com/moonbit-community/Tensail.git
+cd Tensail
+moon test --target native
+moon run src/examples/xor --target native --release
+moon run src/examples/ppo --target native --release
+```
+
+[XOR](src/examples/xor/main.mbt) trains a small classifier.
+[CartPole PPO](src/examples/ppo) runs the environment, samples actions,
+estimates advantages and updates a shared actor-critic network entirely in
+MoonBit. It trains three seeds for 49,152 environment steps each.
+To export trained actors as SafeTensors, supply a fresh existing directory.
+
+```sh
+mkdir -p _build/actors
+moon run src/examples/ppo --target native --release -- --export-dir "$PWD/_build/actors"
+```
+
+Existing weight files are never overwritten. See the
+[evaluation protocol](docs/benchmarks.zh-CN.md#cartpole-ppo) for shape,
+key names, seeds and independent Gymnasium checks.
+
+## Use a checkout from your application
+
+The module name is `ZSeanYves/tensail`. The `0.1.0` in this example refers to
+the local module version. A [MoonBit workspace](https://docs.moonbitlang.com/en/latest/toolchain/moon/workspace.html)
+resolves the checkout without a registry release.
+
+```text
+lab/
+├── moon.work
+├── Tensail/          # git clone
+└── demo/
+    ├── moon.mod
+    ├── moon.pkg
+    └── main.mbt
+```
+
+**`lab/moon.work`**
+
+```text
+members = ["./Tensail", "./demo"]
+```
+
+**`lab/demo/moon.mod`**
+
+```text
+name = "local/demo"
+version = "0.1.0"
+
+import {
+  "ZSeanYves/tensail@0.1.0",
+}
+```
+
+**`lab/demo/moon.pkg`**
+
+```text
+import {
+  "ZSeanYves/tensail" @ts,
+}
+
+pkgtype(kind: "executable")
+```
+
+**`lab/demo/main.mbt`**
+
+```moonbit
+///|
+fn main {
+  let x = @ts.tensor([1, 2, 3, 4], [2, 2], requires_grad=true)
+  let loss = x.matmul(x.t()).sum()
+  println(loss.item()) // 52
+  println(loss.backward().get(x).at([0, 1])) // 12
+}
+```
+
+Run `moon run demo --target native --release` from `lab/`.
+The output is `52` and `12`. The [tensor guide](src/README.mbt.md) explains
+why a shared input contributes twice.
+
+## Packages
+
+| Import | Examples and public interface |
+| --- | --- |
+| `ZSeanYves/tensail` | [Views, broadcasts, gradients, indexing, einsum and linear systems](src/README.mbt.md) · [API](src/pkg.generated.mbti) |
+| `ZSeanYves/tensail/nn` | [Linear, convolution, pooling, embedding, normalization, attention and losses](src/nn/README.mbt.md) · [API](src/nn/pkg.generated.mbti) |
+| `ZSeanYves/tensail/optim` | [SGD, Adam, AdamW, clipping and resume](src/optim/README.mbt.md) · [API](src/optim/pkg.generated.mbti) |
+| `ZSeanYves/tensail/distributions` | [Masked categorical and reparameterized normal policies](src/distributions/README.mbt.md) · [API](src/distributions/pkg.generated.mbti) |
+| `ZSeanYves/tensail/safetensors` | [F32/F64 weight exchange](src/safetensors/README.mbt.md) · [API](src/safetensors/pkg.generated.mbti) |
+
+The guides contain executable tests. Tensors are immutable. Gradients are
+returned by `backward`, so separate passes do not share a gradient buffer.
+A successful optimizer step replaces each parameter's leaf. Recompute
+the forward pass to obtain fresh gradients for the next step.
+
+## Execution and scope
+
+- The native CPU path can load Accelerate on macOS or LP64 OpenBLAS on
+  supported Linux systems. `TENSAIL_BLAS=off` selects portable kernels.
+  JS, Wasm and Wasm GC also use the portable implementation.
+- The optional [Metal plugin](docs/backends.md) offloads large Float32
+  matrix products synchronously on a compatible Mac. Storage remains on
+  the host. Other operations execute on the CPU.
+- This is an early API. Shapes are checked at runtime. Indexing uses
+  Int32. The current scope excludes sparse storage, mixed-precision
+  training, higher-order gradients, graph compilation and distributed execution.
+
+On one Apple M4, a 256 × 256 Float32 matrix product took **25.61 µs** with
+Accelerate and **1.15 ms** with portable kernels. A complete PPO update
+at batch size 64 and hidden width 64 took **69.82 µs** with Accelerate,
+excluding environment interaction. These are medians of three benchmark
+means. [Reproduction details and slower cases](docs/benchmarks.zh-CN.md)
+include reductions, normalization, convolution and third-party comparisons.
+
+## Development
+
+```sh
+moon fmt --check
+moon info
+moon check --target all --deny-warn
+moon test --target all --deny-warn
+moon test --target all --release --deny-warn
+moon bench --target native --release --deny-warn --jobs 1
+```
+
+CI checks the native backend on macOS, Linux and Windows. Linux also runs
+the JS and WebAssembly tests. The [optional peer comparison](benchmarks/peers)
+is an isolated workspace with its own dependencies. It is excluded from
+the package and regular test suite.
