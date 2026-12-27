@@ -56,6 +56,29 @@ pub fn Graph::compile(
 }
 
 ///|
+/// Inline a fixed-shape plan at symbolic inputs. This makes dependencies
+/// across repeated blocks visible to fusion, last-use analysis and VJPs.
+/// Each call records one copy of the body, so use small, bounded blocks.
+pub fn Graph::apply(
+  self : Graph,
+  plan : Plan,
+  inputs : ArrayView[Expr],
+) -> Array[Expr] raise TensorError {
+  plan.check_count(inputs.length())
+  let ids = Array::makei(inputs.length(), i => {
+    self.check_owner(inputs[i])
+    plan.check_input(i, inputs[i].dims())
+    inputs[i].id
+  })
+  for i in plan.input_count..<plan.nodes.length() {
+    let node = plan.nodes[i]
+    let args = node.args.map(arg => ids[arg])
+    ids.push(self.record(node.op, args, node.shape).id)
+  }
+  plan.outputs.map(id => { graph: self, id: ids[id], })
+}
+
+///|
 /// Shapes in input declaration order.
 pub fn Plan::input_shapes(self : Plan) -> Array[Array[Int32]] {
   Array::makei(self.input_count, i => self.nodes[i].shape.copy())

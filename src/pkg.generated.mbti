@@ -122,6 +122,7 @@ pub fn Gradients::get(Self, Tensor) -> Tensor raise TensorError
 
 type Graph
 pub fn Graph::Graph() -> Self
+pub fn Graph::apply(Self, Plan, ArrayView[Expr]) -> Array[Expr] raise TensorError
 pub fn Graph::compile(Self, ArrayView[Expr]) -> Plan raise TensorError
 pub fn Graph::full(Self, ArrayView[Int32], Double) -> Expr raise TensorError
 pub fn Graph::gradients(Self, Expr, ArrayView[Expr], seed? : Expr) -> Array[Expr] raise TensorError

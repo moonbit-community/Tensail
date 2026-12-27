@@ -205,3 +205,41 @@ test "scaled dot product attention with short and long query blocks" (
     }
   }
 }
+
+///|
+#cfg(target="native")
+test "eight dependent affine blocks with tied weights" (b : @bench.T) {
+  guard @tensail.blas_backend != Portable else { return }
+  let x = bench_input(64, 64)
+  let w = x.scale(0.0625)
+  let v = try! x.select(0, 0)
+  let g = @tensail.Graph()
+  let a = try! g.input(x.shape())
+  let weight = try! g.input(w.shape())
+  let bias = try! g.input(v.shape())
+  let y = try! a.linear(weight, bias~).tanh()
+  let step = try! g.compile([y])
+  let mut value = a
+  for _ in 0..<8 {
+    value = try! g.apply(step, [value, weight, bias])[0]
+  }
+  let packed = try! g.compile([value])
+  b.bench(name="tied host", () => b.keep(try! packed.run([x, w, v])))
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let init = try! x.to_metal()
+  let ws = try! w.to_metal()
+  let bs = try! v.to_metal()
+  let one = try! step.metal()
+  let eight = try! packed.metal()
+  b.keep(try! eight.run([init, ws, bs]))
+  b.bench(name="tied separate submissions", () => {
+    let mut current = init
+    for _ in 0..<8 {
+      current = try! one.run([current, ws, bs])[0]
+    }
+    b.keep(current)
+  })
+  b.bench(name="tied one submission", () => {
+    b.keep(try! eight.run([init, ws, bs]))
+  })
+}

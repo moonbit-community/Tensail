@@ -137,11 +137,26 @@ test "a full regression update replays with resident parameters and no intermedi
   assert_close(host[0], [2, -3])
   assert_close(host[1], [1])
   assert_true(host[2].item() < 1.0e-9)
+  // Inline the same update without requesting losses for earlier steps.
+  let group = @tensail.Graph()
+  let features = group.input(x.shape())
+  let targets = group.input(y.shape())
+  let mut params = initial.map(t => group.input(t.shape()))
+  for _ in 0..<22 {
+    params = group.apply(step, [features, targets, params[0], params[1]])
+  }
+  let epoch = group.compile(params)
+  let packed = epoch.run([x, y] + initial)
+  for i, value in packed {
+    assert_close(value, host[i].to_array())
+  }
+  assert_true(epoch.metal_summary().steps < 22 * step.metal_summary().steps)
   guard @tensail.metal_metrics() is Some(_) else { return }
   let program = step.metal()
   let inputs = x.to_metal()
   let labels = y.to_metal()
-  let mut state = initial.map(t => t.to_metal())
+  let start_values = initial.map(t => t.to_metal())
+  let mut state = start_values
   let start = @tensail.metal_metrics().unwrap()
   for _ in 0..<22 {
     state = program.run([inputs, labels, state[0], state[1]])
@@ -151,8 +166,14 @@ test "a full regression update replays with resident parameters and no intermedi
   assert_eq(finish.failed, start.failed)
   assert_eq(finish.uploaded_bytes, start.uploaded_bytes)
   assert_eq(finish.downloaded_bytes, start.downloaded_bytes)
+  let together = epoch.metal().run([inputs, labels] + start_values)
+  let end = @tensail.metal_metrics().unwrap()
+  assert_eq(end.submissions - finish.submissions, 1L)
+  assert_eq(end.uploaded_bytes, start.uploaded_bytes)
+  assert_eq(end.downloaded_bytes, start.downloaded_bytes)
   for i, v in state {
     assert_close(v.download(), host[i].to_array())
+    assert_close(together[i].download(), host[i].to_array())
   }
 }
 

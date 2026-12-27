@@ -223,3 +223,32 @@ test "host fusion stops at shape changes, shared edges and returned views" {
   assert_eq(out[1].to_array(), reference.to_array())
   assert_eq(out[0].to_array(), result.to_array())
 }
+
+///|
+test "inlined blocks preserve shared inputs, constants, repeated outputs and gradients" {
+  let block = @tensail.Graph()
+  let x = block.input([3])
+  let y = block.input([3])
+  let z = x.mul(y)
+  let p = block.compile([z, x, z, y.exp()])
+  let g = @tensail.Graph()
+  let a = g.input([3])
+  let b = g.input([])
+  assert_true(failure(() => g.apply(p, [a])) is @tensail.InvalidArgument(_))
+  assert_true(failure(() => g.apply(p, [a, x])) is @tensail.InvalidArgument(_))
+  assert_true(failure(() => g.apply(p, [a, b])) is @tensail.ShapeError(_))
+  let out = g.apply(p, [a, a])
+  let constant = block.full([3], 1.5)
+  let leaf = block.compile([constant])
+  let c = g.apply(leaf, [a, a])[0]
+  let loss = out[0].add(out[2]).add(out[1]).add(c).sum()
+  let dx = g.gradients(loss, [a])[0]
+  let plan = g.compile([dx, loss])
+  let args = [@tensail.arange(3), @tensail.scalar(0)]
+  let result = plan.run(args)
+  assert_eq(result[0].to_array(), [1, 5, 9])
+  assert_eq(result[1].item(), 17.5)
+  if @tensail.metal_metrics() is Some(_) {
+    compare_metal(plan, args)
+  }
+}
