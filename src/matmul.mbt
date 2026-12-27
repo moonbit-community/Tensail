@@ -62,6 +62,22 @@ fn[T : Real] add_bias(
 }
 
 ///|
+fn linear_width(
+  input : Array[Int32],
+  weight : Array[Int32],
+  bias : Array[Int32]?,
+) -> Int32 raise TensorError {
+  guard !input.is_empty() && weight.length() == 2 else {
+    raise ShapeError("linear expects [..., in] and [out, in]")
+  }
+  let n = weight[0]
+  if bias is Some(shape) && (shape.length() != 1 || shape[0] != n) {
+    raise ShapeError("linear bias must have shape [\{n}]")
+  }
+  n
+}
+
+///|
 /// Dense affine layer over the last dimension. Weight shape is [out, in].
 /// Bias is a vector of length out. The bias pass writes into the fresh product.
 pub fn Tensor::linear(
@@ -70,16 +86,14 @@ pub fn Tensor::linear(
   bias? : Tensor,
 ) -> Tensor raise TensorError {
   check_dtype(self, weight)
-  guard self.rank() > 0 && weight.rank() == 2 else {
-    raise ShapeError("linear expects [..., in] and [out, in]")
-  }
-  let n = weight.layout.shape[0]
   if bias is Some(b) {
     check_dtype(self, b)
-    guard b.rank() == 1 && b.layout.shape[0] == n else {
-      raise ShapeError("linear bias must have shape [\{n}]")
-    }
   }
+  let n = linear_width(
+    self.layout.shape,
+    weight.layout.shape,
+    bias.map(b => b.layout.shape),
+  )
   if self.rank() != 2 {
     let shape = self.shape()
     let last = shape.length() - 1

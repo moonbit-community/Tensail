@@ -219,16 +219,10 @@ pub fn Expr::linear(
   weight : Expr,
   bias? : Expr,
 ) -> Expr raise TensorError {
-  let w = weight.dims()
-  guard !self.dims().is_empty() && w.length() == 2 else {
-    raise ShapeError("linear expects [..., in] and [out, in]")
-  }
   if bias is Some(b) {
     self.graph.check_owner(b)
-    guard b.dims() == [w[0]] else {
-      raise ShapeError("linear bias must have shape [\{w[0]}]")
-    }
   }
+  ignore(linear_width(self.dims(), weight.dims(), bias.map(b => b.dims())))
   let y = self.matmul(weight, transpose_b=true)
   match bias {
     None => y

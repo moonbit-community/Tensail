@@ -80,7 +80,7 @@ fn metal_arguments(n : Int32, overwrite? : Int32) -> String {
 }
 
 ///|
-/// Return the inline map function and its argument list. Reductions call
+/// Generate the load and finish functions and their bindings. Reductions call
 /// this function at their load index, keeping intermediate values in registers.
 fn Step::load_function(
   self : Step,
@@ -100,14 +100,24 @@ fn Step::load_function(
   }).join("")
   let domain = plan.nodes[target].shape
   let names : Map[Int32, String] = Map([])
-  let lines = [
-    METAL_PRELUDE,
-    "constant float gelu_scale = \{metal_literal(GELU_SCALE)};",
-    "constant float gelu_cubic = \{metal_literal(GELU_CUBIC)};",
-    "inline float gelu_tanh(float x) { return tanh(gelu_scale * x * (1.0f + gelu_cubic * x * x)); }",
-    "inline float gelu_slope(float x) { float t = gelu_tanh(x); if (abs(t) == 1.0f) return t > 0.0f ? 1.0f : 0.0f; return 0.5f * (1.0f + t + x * (1.0f - t * t) * gelu_scale * (1.0f + 3.0f * gelu_cubic * x * x)); }",
-    "inline float logistic(float x) { float z = exp(-abs(x)); return (x >= 0.0f ? 1.0f : z) / (1.0f + z); }",
-  ]
+  let prelude =
+    $|\{METAL_PRELUDE}
+    $|constant float gelu_scale = \{metal_literal(GELU_SCALE)};
+    $|constant float gelu_cubic = \{metal_literal(GELU_CUBIC)};
+    $|inline float gelu_tanh(float x) {
+    $|    return tanh(gelu_scale * x * (1.0f + gelu_cubic * x * x));
+    $|}
+    $|inline float gelu_slope(float x) {
+    $|    float t = gelu_tanh(x);
+    $|    if (abs(t) == 1.0f) return t > 0.0f ? 1.0f : 0.0f;
+    $|    return 0.5f * (1.0f + t + x * (1.0f - t * t) * gelu_scale
+    $|                        * (1.0f + 3.0f * gelu_cubic * x * x));
+    $|}
+    $|inline float logistic(float x) {
+    $|    float z = exp(-abs(x));
+    $|    return (x >= 0.0f ? 1.0f : z) / (1.0f + z);
+    $|}
+  let lines = [prelude]
   let loads = []
   for j, arg in self.args {
     let pos = metal_index(plan.nodes[arg].shape, domain, "i")
