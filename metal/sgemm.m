@@ -33,7 +33,36 @@ static void copy_rows(void *dst, size_t dst_pitch, const void *src,
         memcpy((char *)dst + r * dst_pitch, (const char *)src + r * src_pitch, width);
 }
 
-static MPSMatrix *matrix(const float *data, size_t rows, size_t cols, size_t ld) {
+// Keep one idle buffer per operand. Take ownership under the queue lock
+// so overlapping calls cannot borrow the same storage. Idle contents are
+// purgeable and never trusted. No MoonBit memory enters this cache.
+enum Scratch { Left, Right, Output };
+static id<MTLBuffer> idle[3];
+
+static id<MTLBuffer> take_buffer(enum Scratch slot, size_t bytes) {
+    id<MTLBuffer> buffer;
+    @synchronized(queue) {
+        buffer = idle[slot];
+        idle[slot] = nil;
+    }
+    if (buffer && buffer.length == bytes) {
+        // Every logical element is overwritten even after a purge.
+        [buffer setPurgeableState:MTLPurgeableStateNonVolatile];
+        return buffer;
+    }
+    return [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+}
+
+static void put_buffer(enum Scratch slot, MPSMatrix *matrix) {
+    id<MTLBuffer> buffer = matrix.data;
+    [buffer setPurgeableState:MTLPurgeableStateVolatile];
+    @synchronized(queue) {
+        idle[slot] = buffer;
+    }
+}
+
+static MPSMatrix *matrix(enum Scratch slot, const float *data, size_t rows,
+                         size_t cols, size_t ld) {
     size_t width = cols * sizeof(float);
     size_t pitch = [MPSMatrixDescriptor rowBytesFromColumns:cols
                                                   dataType:MPSDataTypeFloat32];
@@ -41,8 +70,7 @@ static MPSMatrix *matrix(const float *data, size_t rows, size_t cols, size_t ld)
     MPSMatrixDescriptor *desc =
         [MPSMatrixDescriptor matrixDescriptorWithRows:rows columns:cols
                                             rowBytes:pitch dataType:MPSDataTypeFloat32];
-    id<MTLBuffer> buffer = [device newBufferWithLength:rows * pitch
-                                              options:MTLResourceStorageModeShared];
+    id<MTLBuffer> buffer = take_buffer(slot, rows * pitch);
     if (!buffer) return nil;
     if (data) copy_rows(buffer.contents, pitch, data, ld * sizeof(float), rows, width);
     return [[MPSMatrix alloc] initWithBuffer:buffer descriptor:desc];
@@ -55,9 +83,9 @@ int32_t tensail_metal_sgemm_v1(
     int32_t lda, int32_t ldb, int32_t ta, int32_t tb) {
     @autoreleasepool {
         @try {
-            MPSMatrix *lhs = matrix(a, ta ? k : m, ta ? m : k, lda);
-            MPSMatrix *rhs = matrix(b, tb ? n : k, tb ? k : n, ldb);
-            MPSMatrix *out = matrix(NULL, m, n, n);
+            MPSMatrix *lhs = matrix(Left, a, ta ? k : m, ta ? m : k, lda);
+            MPSMatrix *rhs = matrix(Right, b, tb ? n : k, tb ? k : n, ldb);
+            MPSMatrix *out = matrix(Output, NULL, m, n, n);
             if (!lhs || !rhs || !out) return 0;
             MPSMatrixMultiplication *product = [[MPSMatrixMultiplication alloc]
                 initWithDevice:device transposeLeft:ta != 0 transposeRight:tb != 0
@@ -71,6 +99,9 @@ int32_t tensail_metal_sgemm_v1(
             if (cmd.status != MTLCommandBufferStatusCompleted) return 0;
             size_t width = n * sizeof(float);
             copy_rows(c, width, out.data.contents, out.rowBytes, m, width);
+            put_buffer(Left, lhs);
+            put_buffer(Right, rhs);
+            put_buffer(Output, out);
             return 1;
         } @catch (NSException *exception) {
             return 0;

@@ -172,3 +172,24 @@ test "backend dispatch for batched products and adjoints" {
     }
   }
 }
+
+///|
+test "successive matrix products overwrite scratch and preserve prior outputs" {
+  let original = padded_matrix(7, 5, F32)
+  let saved = original.matmul(original.t())
+  let snapshot = saved.to_array()
+  for (m, k, n) in [(7, 5, 7), (7, 5, 7), (5, 7, 3), (7, 5, 7)] {
+    let a = padded_matrix(m, k, F32)
+    let b = padded_matrix(n, k, F32).t()
+    let poison = a.scale(@double.not_a_number).matmul(b)
+    assert_false(poison.all_finite())
+    let empty = @tensail.zeros([m, k]).matmul(b)
+    assert_eq(empty.norm_value(), 0)
+    let left = a.shift(1)
+    let right = b.scale(2)
+    let actual = left.matmul(right)
+    let want = left.cast(F64).matmul(right.cast(F64))
+    assert_eq(actual.to_array(), want.to_array())
+    assert_eq(saved.to_array(), snapshot)
+  }
+}

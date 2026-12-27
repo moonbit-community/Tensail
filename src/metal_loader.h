@@ -22,7 +22,10 @@ static void init_metal(void) {
     available_fn available =
         (available_fn)dlsym(lib, "tensail_metal_available_v1");
     metal_sgemm_fn run = (metal_sgemm_fn)dlsym(lib, "tensail_metal_sgemm_v1");
-    if (!run || !available || !available()) return;
+    if (!run || !available || !available()) {
+        dlclose(lib);
+        return;
+    }
     metal_min_dim = 3072;
     const char *limit = getenv("TENSAIL_METAL_MIN_DIM");
     if (limit) {
