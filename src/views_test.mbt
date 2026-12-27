@@ -70,3 +70,20 @@ test "empty and scalar view semantics" {
   assert_eq(expanded.sum().backward().get(s).item(), 0)
   assert_true(failure(() => x.broadcast_to([1, 3])) is @tensail.ShapeError(_))
 }
+
+///|
+test "broadcast rows reuse their origin only when the entire outer prefix repeats" {
+  for dtype in [@tensail.F32, F64] {
+    let x = @tensail.arange(24, dtype~).reshape([2, 3, 4])
+    let row = @tensail.arange(8, dtype~).narrow(0, 2, 4).flip(0)
+    let batch = @tensail.arange(8, dtype~).reshape([2, 1, 4]).flip(0)
+    let col = @tensail.arange(3, dtype~).reshape([1, 3, 1])
+    let expected = Array::makei(24, i => {
+      let v = 5 - i % 4 + (1 - i / 12) * 4 + i % 4 - i - i / 4 % 3
+      v.to_double()
+    })
+    assert_eq(row.add(batch).sub(x).sub(col).to_array(), expected)
+    assert_eq(batch.add(row).sub(col).sub(x).to_array(), expected)
+    assert_eq(x.add(row).select(0, 1).select(0, 2).to_array(), [25, 25, 25, 25])
+  }
+}

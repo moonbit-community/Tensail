@@ -61,6 +61,27 @@ fn[T : Real] binary_value(op : Binary, a : T, b : T) -> T {
 }
 
 ///|
+/// A joint run is a suffix of the common logical shape. An operand with
+/// only zero strides before that suffix repeats from the same base, even
+/// when the suffix itself is reversed or starts at a nonzero offset.
+fn Layout::repeats_block(self : Layout, block : Int32) -> Bool {
+  if self.contiguous || self.len <= block {
+    return false
+  }
+  let mut covered = block
+  for i, size in self.shape {
+    if covered >= self.len {
+      break
+    }
+    if size > 1 && self.strides[i] != 0 {
+      return false
+    }
+    covered *= size
+  }
+  true
+}
+
+///|
 fn[T : Real] zip_kernel(
   op : Binary,
   x : FixedArray[T],
@@ -69,18 +90,24 @@ fn[T : Real] zip_kernel(
   b : Layout,
 ) -> FixedArray[T] {
   let n = a.len
-  let (na, sa) = a.run()
-  let (nb, sb) = b.run()
-  let block = na.min(nb)
   let out = T::unsafe_output(n)
   // Both layouts cover the same logical shape. A joint run stays inside
   // each backing allocation. Only the fresh output view is writable here.
   let lhs = x.mut_view()
   let rhs = y.mut_view()
   let dest = out.mut_view()
+  if a.contiguous && b.contiguous {
+    zip_span(op, lhs, a.offset, 1, rhs, b.offset, 1, dest, 0, n)
+    return out
+  }
+  let (na, sa) = a.run()
+  let (nb, sb) = b.run()
+  let block = na.min(nb)
+  let fixed_a = a.repeats_block(block)
+  let fixed_b = b.repeats_block(block)
   for base = 0; base < n; base = base + block {
-    let ax = a.position(base)
-    let by = b.position(base)
+    let ax = if fixed_a { a.offset } else { a.position(base) }
+    let by = if fixed_b { b.offset } else { b.position(base) }
     zip_span(op, lhs, ax, sa, rhs, by, sb, dest, base, block)
   }
   out
