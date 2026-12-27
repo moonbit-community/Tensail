@@ -69,7 +69,8 @@ pub fn Tensor::l2_norm(self : Tensor) -> Tensor {
     if norm == 0.0 {
       zeros(x.layout.shape, dtype=x.dtype())
     } else {
-      x.scale(g.item() / norm)
+      let upstream = g.item()
+      x.map_raw(v => v / norm * upstream)
     }
   })
 }
@@ -77,6 +78,17 @@ pub fn Tensor::l2_norm(self : Tensor) -> Tensor {
 ///|
 /// Euclidean norm without building a graph, returned in double precision.
 pub fn Tensor::norm_value(self : Tensor) -> Double {
+  // Even the square of the smallest Float32 subnormal and the sum of
+  // Int.MAX_VALUE squared Float32 maxima fit in the Double exponent range.
+  if self.is_contiguous() && self.buf is Singles(data) {
+    return sum_span(
+      data.mut_view(),
+      self.layout.offset,
+      self.numel(),
+      true,
+      0.0,
+    ).sqrt()
+  }
   let mut scale = 0.0
   let mut sum = 0.0
   for i in 0..<self.numel() {

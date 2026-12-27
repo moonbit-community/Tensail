@@ -52,3 +52,20 @@ test "f32 activations and gradients" (b : @bench.T) {
     b.keep(try! tracked.tanh().backward(seed=grad))
   })
 }
+
+///|
+test "training kernels" (b : @bench.T) {
+  let x = bench_input(256, 256)
+  b.bench(name="f32 norm 65536", () => b.keep(x.norm_value()))
+  b.bench(name="f32 finite 65536", () => b.keep(x.all_finite()))
+  b.bench(name="f32 softmax 256x256", () => b.keep(try! x.softmax()))
+  b.bench(name="f32 layer norm 256x256", () => b.keep(try! x.layer_norm([256])))
+  let actions = bench_input(64, 2).track()
+  let seed = bench_input(64, 2)
+  b.bench(name="log softmax + backward 64x2", () => {
+    b.keep(try! actions.log_softmax().backward(seed~))
+  })
+  let input = try! x.reshape([4, 4, 64, 64])
+  let w = try! bench_input(32, 36).reshape([32, 4, 3, 3])
+  b.bench(name="conv2d 4x4x64x64 32x4x3x3", () => b.keep(try! input.conv2d(w)))
+}

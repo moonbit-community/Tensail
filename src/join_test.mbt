@@ -40,3 +40,31 @@ test "dispersion and scaled norms retain small differences and finite magnitudes
   gradcheck(data, [2, 3], t => t.std(axis=-1, keepdim=true))
   gradcheck(data, [2, 3], t => t.l2_norm())
 }
+
+///|
+test "norm and finiteness handle tiny values, nonzero offsets and tails" {
+  let tiny = @tensail.tensor(
+    [3.0e-310, 4.0e-310],
+    [2],
+    dtype=F64,
+    requires_grad=true,
+  )
+  assert_close(
+    tiny.l2_norm().backward().get(tiny),
+    [0.6, 0.8],
+    atol=1.0e-12,
+    rtol=1.0e-12,
+  )
+  let x = @tensail.tensor(
+    [@double.infinity, 3, 0, 0, 0, 4, 0, @double.not_a_number],
+    [8],
+  )
+  let row = x.narrow(0, 1, 6)
+  assert_eq(row.norm_value(), 5)
+  assert_eq(row.flip(0).norm_value(), 5)
+  assert_true(row.all_finite())
+  assert_false(x.narrow(0, 0, 3).all_finite())
+  assert_false(x.narrow(0, 1, 7).all_finite())
+  let huge = @tensail.tensor([3.0e30, 4.0e30], [2])
+  assert_close(huge.l2_norm(), [5.0e30])
+}

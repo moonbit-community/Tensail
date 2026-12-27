@@ -12,25 +12,24 @@ fn[T : Real] normalize_rows(
 ) -> (FixedArray[T], FixedArray[Double]) {
   let out = FixedArray::make(width * rows, T::narrow(0.0))
   let scale = FixedArray::make(rows, 0.0)
+  let src = input.mut_view()
+  let dst = out.mut_view()
   for row in 0..<rows {
     let base = row * width
     let source = offset + base
-    let mut mean = 0.0
-    if center {
-      for j in 0..<width {
-        mean += input[source + j].widen()
-      }
-      mean /= width.to_double()
+    let mean = if center {
+      sum_span(src, source, width, false, 0.0) / width.to_double()
+    } else {
+      0.0
     }
-    let mut squares = 0.0
-    for j in 0..<width {
-      let delta = input[source + j].widen() - mean
-      squares += delta * delta
-    }
+    let squares = sum_span(src, source, width, true, mean)
     let inv = 1.0 / (squares / width.to_double() + eps).sqrt()
     scale[row] = inv
     for j in 0..<width {
-      out[base + j] = T::narrow((input[source + j].widen() - mean) * inv)
+      dst.unsafe_set(
+        base + j,
+        T::narrow((src.unsafe_get(source + j).widen() - mean) * inv),
+      )
     }
   }
   (out, scale)

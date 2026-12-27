@@ -52,6 +52,45 @@ fn selected_axes(rank : Int32, axis : Int32?) -> Array[Int32] {
 }
 
 ///|
+/// Accumulate a verified contiguous span with independent partial sums.
+/// The ordinary sum, norm and centered sum of squares use this same traversal.
+#inline
+fn[T : Real] sum_span(
+  input : MutArrayView[T],
+  offset : Int32,
+  count : Int32,
+  squares : Bool,
+  center : Double,
+) -> Double {
+  fn term(v : Double) -> Double {
+    if squares {
+      let d = v - center
+      d * d
+    } else {
+      v
+    }
+  }
+  let mut a = 0.0
+  let mut b = 0.0
+  let mut c = 0.0
+  let mut d = 0.0
+  let mut i = offset
+  let end = offset + count
+  while i <= end - 4 {
+    a += term(input.unsafe_get(i).widen())
+    b += term(input.unsafe_get(i + 1).widen())
+    c += term(input.unsafe_get(i + 2).widen())
+    d += term(input.unsafe_get(i + 3).widen())
+    i += 4
+  }
+  let mut result = a + b + (c + d)
+  for j in i..<end {
+    result += term(input.unsafe_get(j).widen())
+  }
+  result
+}
+
+///|
 fn[T : Real] sum_kernel(
   x : FixedArray[T],
   plan : Reduction,
@@ -102,24 +141,12 @@ fn[T : Real] sum_kernel(
     let mut sum = 0.0
     for base = 0; base < n; base = base + block {
       let offset = start + plan.inner.position(base)
-      let mut j = 0
       if step == 1 && block >= 8 {
-        // Independent partial sums shorten the dependency chain.
-        let mut a = 0.0
-        let mut b = 0.0
-        let mut c = 0.0
-        let mut d = 0.0
-        while j <= block - 4 {
-          a += input.unsafe_get(offset + j).widen()
-          b += input.unsafe_get(offset + j + 1).widen()
-          c += input.unsafe_get(offset + j + 2).widen()
-          d += input.unsafe_get(offset + j + 3).widen()
-          j += 4
+        sum += sum_span(input, offset, block, false, 0.0)
+      } else {
+        for p in 0..<block {
+          sum += input.unsafe_get(offset + p * step).widen()
         }
-        sum += a + b + (c + d)
-      }
-      for p in j..<block {
-        sum += input.unsafe_get(offset + p * step).widen()
       }
     }
     out[i] = T::narrow(sum / divisor)

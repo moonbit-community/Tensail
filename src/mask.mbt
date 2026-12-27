@@ -177,8 +177,25 @@ pub fn Tensor::is_finite(self : Tensor) -> Mask {
 }
 
 ///|
+fn[T : Real] finite_span(x : FixedArray[T], start : Int32, n : Int32) -> Bool {
+  let input = x.mut_view()
+  let mut valid = true
+  for i in start..<(start + n) {
+    valid = input.unsafe_get(i).widen().is_finite() && valid
+  }
+  valid
+}
+
+///|
 /// Test finiteness without constructing a mask.
 pub fn Tensor::all_finite(self : Tensor) -> Bool {
+  if self.is_contiguous() {
+    let start = self.layout.offset
+    return match self.buf {
+      Singles(x) => finite_span(x, start, self.numel())
+      Doubles(x) => finite_span(x, start, self.numel())
+    }
+  }
   for i in 0..<self.numel() {
     if !self.buf.read(self.layout.position(i)).is_finite() {
       return false
