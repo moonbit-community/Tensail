@@ -47,15 +47,7 @@ test "mixed precision conversions and resident products" (b : @bench.T) {
       b.keep(try! program.run(inputs))
     })
     if name != "f32" && @tensail.metal_compact_available() {
-      let packed = try! plan.metal(compact=[0, 1])
-      let format = packed.input_dtypes()[0]
-      let data = x.cast(format)
-      let args = [try! data.to_metal(), try! data.to_metal()]
-      b.keep(try! packed.run(args))
-      b.keep(try! packed.run(args))
-      b.bench(name="Metal 1024x1024 \{name} prepacked", () => {
-        b.keep(try! packed.run(args))
-      })
+      bench_prepacked(b, "Metal 1024x1024 \{name} prepacked", plan, x, x)
     }
   }
 }
@@ -88,4 +80,47 @@ test "batched affine training with a shared BF16 weight" (b : @bench.T) {
   b.bench(name="batched affine VJP Metal resident", () => {
     b.keep(try! compiled.run(inputs))
   })
+}
+
+///|
+#cfg(target="native")
+fn bench_prepacked(
+  b : @bench.T,
+  name : String,
+  plan : @tensail.Plan,
+  x : @tensail.Tensor,
+  w : @tensail.Tensor,
+) -> Unit {
+  let program = try! plan.metal(compact=[0, 1])
+  let formats = program.input_dtypes()
+  let inputs = [
+    try! x.cast(formats[0]).to_metal(),
+    try! w.cast(formats[1]).to_metal(),
+  ]
+  b.keep(try! program.run(inputs))
+  b.keep(try! program.run(inputs))
+  b.bench(name~, () => b.keep(try! program.run(inputs)))
+}
+
+///|
+#cfg(target="native")
+test "irregular BF16 resident products" (b : @bench.T) {
+  guard @tensail.metal_compact_available() else { return }
+  for
+    (m, n, k) in [
+      (1024, 1024, 1024),
+      (1023, 1024, 1024),
+      (1024, 1023, 1024),
+      (1024, 1024, 1023),
+      (1001, 995, 1019),
+      (257, 768, 768),
+      (63, 768, 768),
+    ] {
+    let x = bench_input(m, k)
+    let w = bench_input(n, k)
+    let g = @tensail.Graph()
+    let y = try! g.input(x.shape()).matmul(g.input(w.shape()), transpose_b=true)
+    let plan = try! g.compile([y]).autocast(BF16)
+    bench_prepacked(b, "\{m}x\{n}x\{k}", plan, x, w)
+  }
 }

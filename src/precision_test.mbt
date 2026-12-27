@@ -119,27 +119,47 @@ test "mixed dynamic matrix products handle independent batches and empty contrac
 }
 
 ///|
-test "full SIMD tiles handle every transpose pair and independently broadcast batches" {
+test "full and partial SIMD tiles handle transposes and independently broadcast batches" {
   guard @tensail.metal_metrics() is Some(_) else { return }
   let rng = @tensail.generator(3737UL)
-  let a = @tensail.randn([2, 1, 32, 24], rng~)
-  let b = @tensail.randn([1, 3, 24, 64], rng~)
-  for dtype in [@tensail.F16, BF16] {
-    let expected = a
-      .cast(dtype)
-      .cast(F32)
-      .matmul(b.cast(dtype).cast(F32))
-      .to_array()
-    for (ta, tb) in [(true, true), (true, false), (false, true), (false, false)] {
-      let x = if ta { a.t() } else { a }
-      let y = if tb { b.t() } else { b }
-      let g = @tensail.Graph()
-      let z = g
-        .input(x.shape())
-        .matmul(g.input(y.shape()), transpose_a=ta, transpose_b=tb)
-      let plan = g.compile([z]).autocast(dtype).metal()
-      let out = plan.run([x.to_metal(), y.to_metal()])[0].download()
-      assert_close(out, expected, atol=1.0e-5)
+  for
+    (m, n, k) in [
+      (32, 64, 24),
+      (33, 35, 17),
+      (63, 65, 7),
+      (32, 32, 1),
+      (40, 64, 32),
+      (32, 35, 64),
+      (32, 64, 15),
+    ] {
+    let a = @tensail.randn([2, 1, m, k], rng~)
+    let b = @tensail.randn([1, 3, k, n], rng~)
+    for dtype in [@tensail.F16, BF16] {
+      let expected = a
+        .cast(dtype)
+        .cast(F64)
+        .matmul(b.cast(dtype).cast(F64))
+        .to_array()
+      for
+        (ta, tb) in [(true, true), (true, false), (false, true), (false, false)] {
+        let x = if ta { a.t() } else { a }
+        let y = if tb { b.t() } else { b }
+        let g = @tensail.Graph()
+        let z = g
+          .input(x.shape())
+          .matmul(g.input(y.shape()), transpose_a=ta, transpose_b=tb)
+        let plan = g.compile([z]).autocast(dtype)
+        let out = plan.metal().run([x.to_metal(), y.to_metal()])[0].download()
+        assert_close(out, expected, atol=1.0e-5)
+        if @tensail.metal_compact_available() {
+          let compact = plan.metal(compact=[0, 1])
+          let direct = compact.run([
+            x.cast(dtype).to_metal(),
+            y.cast(dtype).to_metal(),
+          ])[0].download()
+          assert_close(direct, expected, atol=1.0e-5)
+        }
+      }
     }
   }
 }

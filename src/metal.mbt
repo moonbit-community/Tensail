@@ -337,16 +337,6 @@ pub fn Plan::metal(
         }
         let a = self.operand_type(step.args[0])
         let b = self.operand_type(step.args[1])
-        if driver.simd_matrix &&
-          a == b &&
-          (a == BF16 || a == F16) &&
-          dims.m % 32 == 0 &&
-          dims.n % 32 == 0 &&
-          dims.k > 0 &&
-          dims.k % 8 == 0 {
-          append_shader(step.simd_product(self, dims, a), slots + [dest])
-          continue
-        }
         // Float32 output alone does not guarantee Float32 accumulation
         // with half inputs to MPS. Keep mixed products in our own kernels.
         if a == F32 &&
@@ -370,7 +360,15 @@ pub fn Plan::metal(
           kernels.push(op)
           continue
         }
-        step.batch_shader(self, dims, size)
+        if driver.simd_matrix &&
+          a == b &&
+          dims.m >= 32 &&
+          dims.n >= 32 &&
+          dims.k > 0 {
+          step.simd_product(self, dims, a)
+        } else {
+          step.batch_shader(self, dims, size)
+        }
       }
     }
     if step.partitions > 1 {
