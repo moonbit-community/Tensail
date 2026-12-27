@@ -272,3 +272,30 @@ test "a detached branch stops both symbolic and eager edges without a device cop
     compare_metal(p, [input.detach()])
   }
 }
+
+///|
+test "shared matrix gradients contract all rows before narrowing" {
+  let x = @tensail.full([2, 1, 1], 256, dtype=F16)
+  let w = @tensail.ones([1, 1], dtype=F16)
+  let seed = @tensail.tensor([256, -256], x.shape(), dtype=F16)
+  let plan = @tensail.capture([x, w], xs => [xs[0].linear(xs[1])])
+  let joint = plan.with_gradients([1], seed=true)
+  // Each batch contribution separately overflows Float16.
+  assert_eq(joint.run([x, w, seed])[1].item(), 0)
+  for
+    (a, b, tb) in [
+      ([2, 3, 5, 7], [4, 7], true),
+      ([4, 3, 7], [7, 5], false),
+      ([0, 2, 7], [7, 3], false),
+      ([2, 0, 7], [3, 7], true),
+      ([3, 2, 0], [0, 4], false),
+    ] {
+    let g = @tensail.Graph()
+    let left = g.input(a)
+    let right = g.input(b)
+    let y = left.matmul(right, transpose_b=tb)
+    check_graph_gradients(g, [left, right], y)
+    let p = g.compile([y]).with_gradients([1], seed=true)
+    assert_eq(p.metal_summary().intermediate_bytes, 0L)
+  }
+}

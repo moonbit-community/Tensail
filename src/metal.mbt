@@ -334,8 +334,8 @@ pub fn Plan::metal(
           append_shader(step.attention_shader(self, dims), slots + [dest])
           continue
         }
-        let a = self.nodes[step.args[0]].op.operand_type()
-        let b = self.nodes[step.args[1]].op.operand_type()
+        let a = self.operand_type(step.args[0])
+        let b = self.operand_type(step.args[1])
         if driver.simd_matrix &&
           a == b &&
           (a == BF16 || a == F16) &&

@@ -48,17 +48,14 @@ fn Operation::is_map(self : Operation) -> Bool {
 }
 
 ///|
-fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
+fn Plan::groups(self : Plan, fuse : Bool, owners : Array[Int32]) -> Array[Step] {
   let absorbed = Array::make(self.nodes.length(), false)
   let steps = []
   for i = self.nodes.length() - 1; i >= self.input_count; i = i - 1 {
-    if absorbed[i] {
+    if absorbed[i] || owners[i] != i {
       continue
     }
     let node = self.nodes[i]
-    if node.op.device_alias() {
-      continue
-    }
     if fuse &&
       node.op is Matmul(dims) &&
       self.attention_step(i, dims) is Some(step) {
@@ -189,13 +186,20 @@ fn reserve_slot(
 }
 
 ///|
-fn Plan::owners(self : Plan) -> Array[Int32] {
+fn Plan::owners(self : Plan, formats? : Array[DType]) -> Array[Int32] {
   // Metadata-only aliases share a single lifetime with the original
   // owner, including chains retained as outputs.
   let owners = Array::makei(self.nodes.length(), i => i)
   for i, node in self.nodes {
     if node.op.device_alias() {
       owners[i] = owners[node.args[0]]
+    } else if node.op is Pack(kind) && formats is Some(types) {
+      // A prepacked input already owns the physical storage. Propagate
+      // its identity to later views in this same topological pass.
+      let id = owners[node.args[0]]
+      if id < self.input_count && types[id] == kind.dtype() {
+        owners[i] = id
+      }
     }
   }
   owners
@@ -207,23 +211,8 @@ fn Plan::schedule(
   fuse : Bool,
   formats? : Array[DType],
 ) -> Schedule {
-  let owners = self.owners()
-  let steps = self.groups(fuse)
-  if formats is Some(types) {
-    // A 16-bit input is already in the physical format of every pack
-    // operation consuming it. Redirect those slots to the caller's buffer.
-    steps.retain(step => {
-      let node = self.nodes[step.result]
-      if node.op is Pack(kind) {
-        let id = owners[node.args[0]]
-        if id < self.input_count && types[id] == kind.dtype() {
-          owners[step.result] = id
-          return false
-        }
-      }
-      true
-    })
-  }
+  let owners = self.owners(formats?)
+  let steps = self.groups(fuse, owners)
   let slots = Array::make(self.nodes.length(), -1)
   for i in 0..<self.input_count {
     slots[i] = i

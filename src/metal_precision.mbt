@@ -26,8 +26,13 @@ fn Half::pack_shader(self : Half, size : Int32) -> Shader {
 }
 
 ///|
-fn Operation::operand_type(self : Operation) -> DType {
-  match self {
+/// Views created by matrix pullbacks retain their source's storage type.
+fn Plan::operand_type(self : Plan, id : Int32) -> DType {
+  let mut node = self.nodes[id]
+  while node.op.device_alias() {
+    node = self.nodes[node.args[0]]
+  }
+  match node.op {
     Pack(kind) => kind.dtype()
     _ => F32
   }

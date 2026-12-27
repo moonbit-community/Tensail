@@ -35,7 +35,7 @@ fn Plan::attention_step(self : Plan, id : Int32, output : GemmShape) -> Step? {
   let value = node.args[1]
   let args = [q, key, value]
   for arg in args {
-    guard !(self.nodes[arg].op is Pack(_)) else { return None }
+    guard self.operand_type(arg) == F32 else { return None }
     let shape = self.nodes[arg].shape
     guard shape.length() == batch.length() + 2 &&
       shape[:batch.length()] == batch[:] else {

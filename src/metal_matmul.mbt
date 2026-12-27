@@ -47,11 +47,11 @@ fn Step::batch_shader(
   let b = plan.batch_index(self.args[1], batch)
   let lhs = if dims.ta { "p * \{m}u + row" } else { "row * \{k}u + p" }
   let rhs = if dims.tb { "col * \{k}u + q" } else { "q * \{n}u + col" }
-  let (ah, load_a) = plan.nodes[self.args[0]].op
-    .operand_type()
+  let (ah, load_a) = plan
+    .operand_type(self.args[0])
     .metal_operand(0, "startA + \{lhs}")
-  let (bh, load_b) = plan.nodes[self.args[1]].op
-    .operand_type()
+  let (bh, load_b) = plan
+    .operand_type(self.args[1])
     .metal_operand(1, "startB + \{rhs}")
   let across = (n - 1) / 16 + 1
   let down = (m - 1) / 16 + 1

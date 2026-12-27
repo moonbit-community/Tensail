@@ -234,3 +234,35 @@ test "odd-width products keep partial sums and outputs at Float32 precision" {
     check_plan_outputs(p.autocast(dtype), [x, w], [expected])
   }
 }
+
+///|
+test "shared weight VJPs reuse packed inputs through flattening" {
+  let rng = @tensail.generator(1536UL)
+  let x = @tensail.randn([4, 3, 7], rng~)
+  let w = @tensail.randn([5, 7], rng~)
+  let dy = @tensail.randn([4, 3, 5], rng~)
+  let p = @tensail.capture([x, w], xs => [xs[0].linear(xs[1])])
+  for dtype in [@tensail.F16, BF16] {
+    let a = x.cast(dtype).cast(F32)
+    let b = w.cast(dtype).cast(F32)
+    let y = a.linear(b)
+    let grad = dy.reshape([12, 5]).t().matmul(a.reshape([12, 7]))
+    let joint = p.autocast(dtype).with_gradients([1], seed=true)
+    let args = [x, w, dy]
+    check_plan_outputs(joint, args, [y, grad])
+    assert_eq(
+      joint.metal_summary().intermediate_bytes,
+      p.autocast(dtype).metal_summary().intermediate_bytes,
+    )
+    if @tensail.metal_compact_available() {
+      let device = joint.metal(compact=[0, 1])
+      assert_eq(device.summary().scratch_bytes, 0L)
+      let result = device.run([
+        x.cast(dtype).to_metal(),
+        w.cast(dtype).to_metal(),
+        dy.to_metal(),
+      ])
+      assert_close(result[1].download(), grad.to_array(), atol=1.0e-5)
+    }
+  }
+}

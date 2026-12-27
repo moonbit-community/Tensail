@@ -213,6 +213,19 @@ fn GemmShape::pullback(
       g.matmul(b, transpose_b=!self.tb)
     }
     da.sum_to(a.dims()).reshape(x.dims())
+  } else if !self.ta && !self.batch.is_empty() && b.dims().length() == 2 {
+    // A shared right matrix receives one sum over every input row.
+    // Separate batch products would materialize B×K×N intermediates
+    // and narrow partial gradients before their final reduction.
+    let rows = product(self.batch) * self.m
+    let lhs = a.reshape([rows, self.k])
+    let dy = g.reshape([rows, self.n])
+    let db = if self.tb {
+      dy.matmul(lhs, transpose_a=true)
+    } else {
+      lhs.matmul(dy, transpose_a=true)
+    }
+    db.reshape(y.dims())
   } else {
     let db = if self.tb {
       g.matmul(a, transpose_a=true, transpose_b=self.ta)
