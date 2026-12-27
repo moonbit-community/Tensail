@@ -61,3 +61,34 @@ test "VJPs of normalizers and extrema agree with numerical gradients" {
   gradcheck(data, [2, 3], x => x.max(axis=1))
   gradcheck(data, [2, 3], x => x.minimum(x.flip(0)).min(axis=-1))
 }
+
+///|
+test "row normalizers match strided reductions and leave input snapshots untouched" {
+  for dtype in [@tensail.F32, F64] {
+    for width in [1, 2, 3, 4, 5, 8, 17, 129] {
+      let x = @tensail.generate(
+          [4, width],
+          i => (i * 37 % 137 - 65).to_double() * 0.3,
+          dtype~,
+        )
+        .narrow(0, 1, 3)
+        .track()
+      let saved = x.to_array()
+      let y = x.flip(1)
+      let s = @tensail.causal_mask(3, width, diagonal=-1)
+      let expected = y.softmax().flip(1)
+      let logp = y.log_softmax().flip(1)
+      assert_close(x.softmax(), expected.to_array())
+      assert_close(x.log_softmax(), logp.to_array())
+      let masked = x.masked_softmax(s)
+      assert_eq(masked.select(0, 0).norm_value(), 0)
+      assert_close(masked.sum(axis=1), [0, 1, 1])
+      assert_close(x.softmax().sum(axis=1), [1, 1, 1])
+      assert_true(masked.square().sum().backward().get(x).all_finite())
+      assert_eq(x.to_array(), saved)
+    }
+  }
+  let x = @tensail.tensor([1, 2, @double.not_a_number, 1, 1, 1], [2, 3])
+  assert_true(x.softmax().select(0, 0).to_array().all(x => x.is_nan()))
+  assert_close(x.softmax().select(0, 1), [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0])
+}

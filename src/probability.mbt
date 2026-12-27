@@ -9,11 +9,18 @@ priv struct Partition {
 }
 
 ///|
+fn finite_anchor(v : Double) -> Double {
+  if v.is_inf() {
+    0.0
+  } else {
+    v
+  }
+}
+
+///|
 fn partition(x : Tensor, axes : Array[Int32]) -> Partition raise TensorError {
   let logits = x.detach()
-  let anchor = logits
-    .max_axes(axes, keepdim=true)
-    .map_raw(v => if v.is_inf() { 0.0 } else { v })
+  let anchor = logits.max_axes(axes, keepdim=true).map_raw(finite_anchor)
   let shifted = logits.sub(anchor)
   let weights = shifted.exp()
   let total = weights.sum_axes(axes, keepdim=true)
@@ -38,21 +45,23 @@ fn Tensor::normalize(
     return self
   }
   let axes = if self.rank() == 0 { [] } else { [a] }
-  let p = partition(self, axes)
+  let result = if self.is_contiguous() && a == self.rank() - 1 {
+    self.softmax_rows(self.layout.shape[a], kind)
+  } else {
+    let p = partition(self, axes)
+    match kind {
+      LogProbabilities => p.shifted.sub(p.total.log())
+      Probabilities => p.weights.div(p.total)
+      // The probabilities and pullback of a fully masked slice are zero.
+      Masked =>
+        p.weights.div(p.total.map_raw(v => if v == 0.0 { 1.0 } else { v }))
+    }
+  }
   if kind is LogProbabilities {
-    let result = p.shifted.sub(p.total.log())
     result.with_parent(self, g => {
       g.sub(result.exp().mul(g.sum_axes(axes, keepdim=true)))
     })
   } else {
-    // A fully masked slice has zero exponential mass. Set its divisor to
-    // one so both the probabilities and their pullback are exactly zero.
-    let total = if kind is Masked {
-      p.total.map_raw(v => if v == 0 { 1.0 } else { v })
-    } else {
-      p.total
-    }
-    let result = p.weights.div(total)
     result.with_parent(self, g => {
       let correction = g.mul(result).sum_axes(axes, keepdim=true)
       g.sub(correction).mul(result)
