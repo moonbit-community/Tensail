@@ -192,22 +192,11 @@ pub fn Tensor::permute(
   self : Tensor,
   axes : ArrayView[Int32],
 ) -> Tensor raise TensorError {
-  let rank = self.rank()
-  guard axes.length() == rank else {
-    raise ShapeError("permutation must include every axis")
-  }
-  let inverse = Array::make(rank, -1)
-  let shape = Array::make(rank, 0)
-  let strides = Array::make(rank, 0)
-  for i, axis in axes {
-    let j = axis_index(axis, rank)
-    guard inverse[j] == -1 else { raise ShapeError("axis \{j} appears twice") }
-    inverse[j] = i
-    shape[i] = self.layout.shape[j]
-    strides[i] = self.layout.strides[j]
-  }
+  let order = permutation(self.rank(), axes)
+  let shape = order.map(i => self.layout.shape[i])
+  let strides = order.map(i => self.layout.strides[i])
   let result = self.as_view(Layout::view(shape, strides, self.layout.offset))
-  result.with_parent(self, g => g.permute(inverse))
+  result.with_parent(self, g => g.permute(inverse_order(order)))
 }
 
 ///|
@@ -282,23 +271,14 @@ pub fn Tensor::slice(
   end : Int32,
   step~ : Int32 = 1,
 ) -> Tensor raise TensorError {
-  let i = axis_index(axis, self.rank())
-  let n = self.layout.shape[i]
-  let lo = if start < 0 { start + n } else { start }
-  let hi = if end < 0 { end + n } else { end }
-  guard step > 0 && lo >= 0 && lo <= hi && hi <= n else {
-    raise IndexError(
-      "invalid slice [\{start}, \{end}) with step \{step} for size \{n}",
-    )
-  }
-  let count = if lo == hi { 0 } else { 1 + (hi - lo - 1) / step }
+  self.slice_view(slice_bounds(self.layout.shape, axis, start, end, step))
+}
+
+///|
+fn Tensor::slice_view(self : Tensor, slice : AxisSlice) -> Tensor {
   let old = self.layout.shape
-  let result = self.as_view(self.layout.slice(i, lo, count, step))
-  result.with_parent(self, g => {
-    let out = zeros(old, dtype=g.dtype())
-    copy_into(g, out.buf, out.layout.slice(i, lo, count, step))
-    out
-  })
+  let result = self.as_view(slice.layout(self.layout))
+  result.with_parent(self, g => slice.scatter(g, old))
 }
 
 ///|
@@ -336,4 +316,75 @@ pub fn Tensor::broadcast_to(
   let old = self.layout.shape
   let layout = self.layout.expand(shape.to_owned())
   self.as_view(layout).with_parent(self, g => g.sum_to(old))
+}
+
+///|
+fn permutation(
+  rank : Int32,
+  axes : ArrayView[Int32],
+) -> Array[Int32] raise TensorError {
+  guard axes.length() == rank else {
+    raise ShapeError("permutation must include every axis")
+  }
+  let seen = Array::make(rank, false)
+  Array::makei(rank, i => {
+    let axis = axis_index(axes[i], rank)
+    guard !seen[axis] else { raise ShapeError("axis \{axis} appears twice") }
+    seen[axis] = true
+    axis
+  })
+}
+
+///|
+fn inverse_order(order : Array[Int32]) -> Array[Int32] {
+  let inverse = Array::make(order.length(), 0)
+  for i, j in order {
+    inverse[j] = i
+  }
+  inverse
+}
+
+///|
+priv struct AxisSlice {
+  axis : Int32
+  start : Int32
+  count : Int32
+  step : Int32
+}
+
+///|
+fn slice_bounds(
+  shape : Array[Int32],
+  axis : Int32,
+  start : Int32,
+  end : Int32,
+  step : Int32,
+) -> AxisSlice raise TensorError {
+  let i = axis_index(axis, shape.length())
+  let n = shape[i]
+  let lo = if start < 0 { start + n } else { start }
+  let hi = if end < 0 { end + n } else { end }
+  guard step > 0 && lo >= 0 && lo <= hi && hi <= n else {
+    raise IndexError(
+      "invalid slice [\{start}, \{end}) with step \{step} for size \{n}",
+    )
+  }
+  let count = if lo == hi { 0 } else { 1 + (hi - lo - 1) / step }
+  { axis: i, start: lo, count, step, }
+}
+
+///|
+fn AxisSlice::layout(self : AxisSlice, input : Layout) -> Layout {
+  input.slice(self.axis, self.start, self.count, self.step)
+}
+
+///|
+fn AxisSlice::scatter(
+  self : AxisSlice,
+  g : Tensor,
+  shape : Array[Int32],
+) -> Tensor raise TensorError {
+  let out = zeros(shape, dtype=g.dtype())
+  copy_into(g, out.buf, self.layout(out.layout))
+  out
 }

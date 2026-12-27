@@ -106,6 +106,9 @@ fn Expr::pullback(
     Input | Fill(_) | Detach => abort("a leaf has no differentiable parent")
     Reshape => g.reshape(x.dims())
     Expand => g.sum_to(x.dims())
+    Permute(order) => g.reorder(inverse_order(order))
+    Slice(slice) => self.graph.record(ScatterSlice(slice), [g.id], x.dims())
+    ScatterSlice(slice) => g.slice_view(slice)
     Map(op) => op.pullback(x, self, g)
     Zip(op) => {
       let b : Expr = { graph: self.graph, id: node.args[1], }

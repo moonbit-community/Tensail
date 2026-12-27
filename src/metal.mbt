@@ -247,6 +247,19 @@ pub fn Plan::metal(
       Input | Reshape | Detach => abort("non-executable step in Metal schedule")
       Fill(_) | Expand | Map(_) | Zip(_) =>
         step.map_shader(self, size, overwrite?)
+      Permute(order) => {
+        let input = Layout::dense(self.nodes[node.args[0]].shape)
+        view_shader(
+          size,
+          Layout::view(node.shape, order.map(i => input.strides[i]), 0),
+        )
+      }
+      Slice(slice) =>
+        view_shader(
+          size,
+          slice.layout(Layout::dense(self.nodes[node.args[0]].shape)),
+        )
+      ScatterSlice(slice) => step.scatter_shader(node.shape, slice)
       Sum(axis~, mean~, ..) => step.sum_shader(self, size, axis, mean)
       Softmax(log~) => step.softmax_shader(self, size, log, overwrite?)
       NormGrad(suffix~, eps~, center~) =>

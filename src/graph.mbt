@@ -27,6 +27,9 @@ priv enum Operation {
   Reshape
   Detach
   Expand
+  Permute(Array[Int32])
+  Slice(AxisSlice)
+  ScatterSlice(AxisSlice)
   Map(Pointwise)
   Zip(Binary)
   Matmul(GemmShape)
@@ -208,8 +211,10 @@ pub fn Expr::matmul(
   transpose_b~ : Bool = false,
 ) -> Expr raise TensorError {
   self.graph.check_owner(rhs)
-  let dims = gemm_shape(self.dims(), rhs.dims(), transpose_a, transpose_b)
-  self.graph.record(Matmul(dims), [self.id, rhs.id], dims.output)
+  let (a, ta) = self.gemm_operand(transpose_a)
+  let (b, tb) = rhs.gemm_operand(transpose_b)
+  let dims = gemm_shape(a.dims(), b.dims(), ta, tb)
+  self.graph.record(Matmul(dims), [a.id, b.id], dims.output)
 }
 
 ///|

@@ -144,6 +144,9 @@ fn Instruction::eval(
     Reshape => arg(0).reshape(self.shape)
     Detach => arg(0).detach()
     Expand => arg(0).broadcast_to(self.shape)
+    Permute(order) => arg(0).permute(order)
+    Slice(slice) => arg(0).slice_view(slice)
+    ScatterSlice(slice) => slice.scatter(arg(0), self.shape)
     Map(op) => op.eval(arg(0))
     Zip(op) => arg(0).binary(arg(1), op)
     Matmul(dims) => {

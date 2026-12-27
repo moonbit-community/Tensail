@@ -63,7 +63,8 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
       steps.push(step)
       continue
     }
-    if node.op is Matmul(_) || node.op is NormGrad(_) {
+    if node.op
+      is (Matmul(_) | NormGrad(_) | Permute(_) | Slice(_) | ScatterSlice(_)) {
       steps.push({
         result: i,
         root: i,
