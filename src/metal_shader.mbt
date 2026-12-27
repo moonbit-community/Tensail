@@ -120,7 +120,7 @@ fn Step::load_function(
     let node = plan.nodes[id]
     let expr = match node.op {
       Fill(v) => metal_literal(v)
-      Expand => names[node.args[0]]
+      Expand | Detach => names[node.args[0]]
       Map(op) => op.metal_expr(names[node.args[0]])
       Zip(op) => {
         let sign = match op {

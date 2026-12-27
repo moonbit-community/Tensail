@@ -20,6 +20,7 @@ fn check_graph_gradients(
   for i in 0..<args.length() {
     let expected = eager.get(tracked[i])
     assert_eq(values[i + 1].shape(), expected.shape())
+    assert_false(values[i + 1].requires_grad())
     assert_close(values[i + 1], expected.to_array(), atol=1.0e-10, rtol=1.0e-9)
   }
   if @tensail.metal_metrics() is Some(_) {
@@ -244,5 +245,30 @@ test "normalization backward retains low variance on large offsets" {
   verify(p.run([a, s]))
   if @tensail.metal_metrics() is Some(_) {
     verify(p.metal().run([a.to_metal(), s.to_metal()]).map(t => t.download()))
+  }
+}
+
+///|
+test "a detached branch stops both symbolic and eager edges without a device copy" {
+  let g = @tensail.Graph()
+  let x = g.input([3])
+  let frozen = x.square().detach()
+  let loss = frozen.mul(x).sum()
+  let dx = g.gradients(loss, [x])[0]
+  let p = g.compile([loss, dx, frozen, x.detach()])
+  let input = @tensail.tensor([1, -2, 3], [3], requires_grad=true)
+  let outputs = p.run([input])
+  assert_eq(outputs[0].backward().get(input).to_array(), [1, 4, 9])
+  assert_eq(outputs[1].to_array(), [1, 4, 9])
+  assert_false(outputs[1].requires_grad())
+  assert_false(outputs[2].requires_grad())
+  assert_true(outputs[3].shares_storage(input))
+  assert_true(
+    failure(() => g.gradients(dx.sum(), [x])) is @tensail.GradientError(_),
+  )
+  assert_eq(g.compile([x.detach()]).metal_summary().steps, 0)
+  assert_eq(g.compile([loss]).metal_summary().steps, 1)
+  if @tensail.metal_metrics() is Some(_) {
+    compare_metal(p, [input.detach()])
   }
 }

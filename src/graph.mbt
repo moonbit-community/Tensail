@@ -25,6 +25,7 @@ priv enum Operation {
   Input
   Fill(Double)
   Reshape
+  Detach
   Expand
   Map(Pointwise)
   Zip(Binary)
@@ -294,6 +295,16 @@ pub fn Graph::full(
 ) -> Expr raise TensorError {
   ignore(checked_numel(shape))
   self.record(Fill(value), [], shape.to_owned())
+}
+
+///|
+/// Reuse this value without differentiating through its producer.
+/// On Metal this is a storage alias and never needs a separate kernel.
+pub fn Expr::detach(self : Expr) -> Expr {
+  if self.graph.nodes[self.id].op is Detach {
+    return self
+  }
+  self.graph.record(Detach, [self.id], self.dims())
 }
 
 ///|

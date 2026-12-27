@@ -90,6 +90,7 @@ pub fn DType::byte_size(Self) -> Int32
 type Expr
 pub fn Expr::add(Self, Self) -> Self raise TensorError
 pub fn Expr::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Expr::detach(Self) -> Self
 pub fn Expr::div(Self, Self) -> Self raise TensorError
 pub fn Expr::exp(Self) -> Self
 pub fn Expr::gelu(Self) -> Self

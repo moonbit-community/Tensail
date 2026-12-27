@@ -142,6 +142,7 @@ fn Instruction::eval(
     Input => abort("input in plan body")
     Fill(value) => full(self.shape, value, dtype~)
     Reshape => arg(0).reshape(self.shape)
+    Detach => arg(0).detach()
     Expand => arg(0).broadcast_to(self.shape)
     Map(op) => op.eval(arg(0))
     Zip(op) => arg(0).binary(arg(1), op)

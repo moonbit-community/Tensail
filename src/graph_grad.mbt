@@ -1,5 +1,6 @@
 ///|
-/// Record first-order vector-Jacobian products as ordinary expressions.
+/// Record first-order vector-Jacobian products. Like Tensor::backward,
+/// returned gradients are detached, including when replaying with tracked inputs.
 /// Compiling the loss and gradients together lets the scheduler see every
 /// saved value and its last use. No backward pass runs on the host at replay.
 pub fn Graph::gradients(
@@ -21,6 +22,9 @@ pub fn Graph::gradients(
     needed[input.id] = true
   }
   for i in 0..<n {
+    if self.nodes[i].op is Detach {
+      continue
+    }
     for arg in self.nodes[i].args {
       if needed[arg] {
         needed[i] = true
@@ -50,6 +54,9 @@ pub fn Graph::gradients(
     guard grads[id] is Some(g) else { continue }
     let y : Expr = { graph: self, id, }
     let node = self.nodes[id]
+    if node.op is Detach {
+      continue
+    }
     for index, arg in node.args {
       if needed[arg] {
         let contribution = y.pullback(node, index, g)
@@ -64,7 +71,7 @@ pub fn Graph::gradients(
     guard grads[inputs[i].id] is Some(value) else {
       raise GradientError("unreachable gradient input \{i}")
     }
-    value
+    value.detach()
   })
 }
 
@@ -96,7 +103,7 @@ fn Expr::pullback(
 ) -> Expr raise TensorError {
   let x : Expr = { graph: self.graph, id: node.args[0], }
   match node.op {
-    Input | Fill(_) => abort("a leaf has no parent")
+    Input | Fill(_) | Detach => abort("a leaf has no differentiable parent")
     Reshape => g.reshape(x.dims())
     Expand => g.sum_to(x.dims())
     Map(op) => op.pullback(x, self, g)

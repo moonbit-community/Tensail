@@ -37,7 +37,7 @@ const MAX_STEP_OPS : Int32 = 15
 ///|
 fn Operation::is_map(self : Operation) -> Bool {
   match self {
-    Map(_) | Zip(_) | Expand | Fill(_) => true
+    Map(_) | Zip(_) | Expand | Fill(_) | Detach => true
     _ => false
   }
 }
@@ -51,7 +51,7 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
       continue
     }
     let node = self.nodes[i]
-    if node.op is Reshape {
+    if node.op is Reshape || node.op is Detach {
       continue
     }
     if fuse &&
@@ -184,11 +184,11 @@ fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
   for i in 0..<self.input_count {
     slots[i] = i
   }
-  // A dense reshape changes indexing metadata only. Count references
-  // against its original owner, even through chains of reshaped outputs.
+  // Metadata-only aliases share a single lifetime with the original
+  // owner, including chains retained as outputs.
   let owners = Array::makei(self.nodes.length(), i => i)
   for i, node in self.nodes {
-    if node.op is Reshape {
+    if node.op is Reshape || node.op is Detach {
       owners[i] = owners[node.args[0]]
     }
   }
