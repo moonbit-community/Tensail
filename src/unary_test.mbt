@@ -68,3 +68,23 @@ test "activation tails, nondifferentiable points and stable small arguments" {
   assert_close(small.expm1(), [1.0e-15], atol=1.0e-28, rtol=1.0e-13)
   assert_close(small.log1p(), [1.0e-15], atol=1.0e-28, rtol=1.0e-13)
 }
+
+///|
+test "activation pullbacks work with strided and broadcast adjoints" {
+  let fs : Array[(@tensail.Tensor) -> @tensail.Tensor] = [
+    x => x.relu(),
+    x => x.tanh(),
+    x => x.sigmoid(),
+  ]
+  let x = @tensail.arange(18, start=-6).reshape([4, 6]).narrow(1, 1, 4).track()
+  for f in fs {
+    let y = f(x)
+    let seed = @tensail.arange(16).reshape([4, 4]).flip(1).t()
+    let ref_grad = y.sum().backward().get(x)
+    assert_close(y.backward(seed~).get(x), ref_grad.mul(seed).to_array())
+    assert_close(
+      y.backward(seed=seed.contiguous()).get(x),
+      ref_grad.mul(seed).to_array(),
+    )
+  }
+}

@@ -1,13 +1,8 @@
 ///|
 /// Rectified linear unit. The derivative at zero is zero.
 pub fn Tensor::relu(self : Tensor) -> Tensor {
-  self.map_with_grad(x => if x < 0.0 { 0.0 } else { x }, derivative=x => {
-    if x > 0.0 {
-      1.0
-    } else {
-      0.0
-    }
-  })
+  let out = self.scalar_op(Rectify)
+  out.with_parent(self, g => out.activation_grad(g, Rectified))
 }
 
 ///|
@@ -26,7 +21,7 @@ pub fn Tensor::leaky_relu(self : Tensor, slope~ : Double = 0.01) -> Tensor {
 /// Hyperbolic tangent.
 pub fn Tensor::tanh(self : Tensor) -> Tensor {
   let out = vec_tanh(self)
-  out.with_parent(self, g => g.mul(out.map_raw(y => 1.0 - y * y)))
+  out.with_parent(self, g => out.activation_grad(g, Hyperbolic))
 }
 
 ///|
@@ -43,7 +38,7 @@ fn logistic(x : Double) -> Double {
 /// Logistic sigmoid without exponentiating a large positive magnitude.
 pub fn Tensor::sigmoid(self : Tensor) -> Tensor {
   let out = self.map_raw(logistic)
-  out.with_parent(self, g => g.mul(out.map_raw(y => y * (1.0 - y))))
+  out.with_parent(self, g => out.activation_grad(g, Logistic))
 }
 
 ///|
@@ -102,4 +97,62 @@ pub fn Tensor::gelu(self : Tensor) -> Tensor {
       x * (1.0 - t * t) * GELU_SCALE * (1.0 + 3.0 * GELU_CUBIC * x * x)
     )
   })
+}
+
+///|
+priv enum ActivationGrad {
+  Rectified
+  Hyperbolic
+  Logistic
+}
+
+///|
+/// For these activations the derivative depends only on the output. Combine
+/// it with the incoming gradient directly, without storing a second tensor.
+fn[T : Real] activation_pullback(
+  y : FixedArray[T],
+  g : FixedArray[T],
+  layout : Layout,
+  op : ActivationGrad,
+) -> FixedArray[T] {
+  let n = layout.len
+  let result = FixedArray::make(n, T::narrow(0.0))
+  let src = y.mut_view()
+  let grad = g.mut_view()
+  let dst = result.mut_view()
+  let (block, stride) = layout.run()
+  for base = 0; base < n; base = base + block {
+    let start = layout.position(base)
+    for j in 0..<block {
+      let v = src.unsafe_get(base + j).widen()
+      let derivative = match op {
+        Rectified => if v > 0.0 { 1.0 } else { 0.0 }
+        Hyperbolic => 1.0 - v * v
+        Logistic => v * (1.0 - v)
+      }
+      dst.unsafe_set(
+        base + j,
+        T::narrow(derivative) * grad.unsafe_get(start + j * stride),
+      )
+    }
+  }
+  result
+}
+
+///|
+/// The saved output is always a fresh dense allocation. Its adjoint may be
+/// a broadcast, reversed or sliced view when coming from another operation.
+fn Tensor::activation_grad(
+  self : Tensor,
+  gradient : Tensor,
+  op : ActivationGrad,
+) -> Tensor raise TensorError {
+  let buf = match (self.buf, gradient.buf) {
+    (Singles(y), Singles(g)) =>
+      Singles(activation_pullback(y, g, gradient.layout, op))
+    (Doubles(y), Doubles(g)) =>
+      Doubles(activation_pullback(y, g, gradient.layout, op))
+    _ => raise DTypeError("activation gradient precision changed")
+  }
+  dense(buf, self.layout.shape)
 }

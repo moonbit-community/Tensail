@@ -91,7 +91,7 @@ pub fn Tensor::log1p(self : Tensor) -> Tensor {
 ///|
 /// Nonnegative square root. Negative inputs yield NaN.
 pub fn Tensor::sqrt(self : Tensor) -> Tensor {
-  let out = self.map_raw(x => x.sqrt())
+  let out = self.scalar_op(Root)
   out.with_parent(self, g => g.div(out).scale(0.5))
 }
 

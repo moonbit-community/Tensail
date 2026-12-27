@@ -228,38 +228,70 @@ fn Tensor::map_raw(self : Tensor, f : (Double) -> Double) -> Tensor {
 }
 
 ///|
+priv enum ScalarOp {
+  Scale(Double)
+  Shift(Double)
+  Rectify
+  Root
+}
+
+///|
+/// Dispatch once per strided run so the compiler can vectorize the loop.
 fn[T : Real] scalar_kernel(
   x : FixedArray[T],
-  offset : Int32,
-  n : Int32,
-  value : Double,
-  multiply : Bool,
+  layout : Layout,
+  op : ScalarOp,
 ) -> FixedArray[T] {
-  let out = FixedArray::make(n, T::narrow(0.0))
+  let out = FixedArray::make(layout.len, T::narrow(0.0))
   let src = x.mut_view()
   let dst = out.mut_view()
-  if multiply {
-    for i in 0..<n {
-      dst.unsafe_set(i, T::narrow(src.unsafe_get(offset + i).widen() * value))
-    }
-  } else {
-    for i in 0..<n {
-      dst.unsafe_set(i, T::narrow(src.unsafe_get(offset + i).widen() + value))
+  let (block, stride) = layout.run()
+  for base = 0; base < layout.len; base = base + block {
+    let start = layout.position(base)
+    match op {
+      Scale(factor) =>
+        for i in 0..<block {
+          dst.unsafe_set(
+            base + i,
+            T::narrow(src.unsafe_get(start + i * stride).widen() * factor),
+          )
+        }
+      Shift(delta) =>
+        for i in 0..<block {
+          dst.unsafe_set(
+            base + i,
+            T::narrow(src.unsafe_get(start + i * stride).widen() + delta),
+          )
+        }
+      Rectify =>
+        for i in 0..<block {
+          let v = src.unsafe_get(start + i * stride)
+          dst.unsafe_set(
+            base + i,
+            if v < T::narrow(0.0) {
+              T::narrow(0.0)
+            } else {
+              v
+            },
+          )
+        }
+      Root =>
+        for i in 0..<block {
+          dst.unsafe_set(
+            base + i,
+            T::narrow(src.unsafe_get(start + i * stride).widen().sqrt()),
+          )
+        }
     }
   }
   out
 }
 
 ///|
-fn Tensor::scalar_op(self : Tensor, value : Double, multiply : Bool) -> Tensor {
-  if !self.is_contiguous() {
-    return self.map_raw(x => if multiply { x * value } else { x + value })
-  }
-  let start = self.layout.offset
-  let n = self.numel()
+fn Tensor::scalar_op(self : Tensor, op : ScalarOp) -> Tensor {
   let out = match self.buf {
-    Singles(x) => Singles(scalar_kernel(x, start, n, value, multiply))
-    Doubles(x) => Doubles(scalar_kernel(x, start, n, value, multiply))
+    Singles(x) => Singles(scalar_kernel(x, self.layout, op))
+    Doubles(x) => Doubles(scalar_kernel(x, self.layout, op))
   }
   dense(out, self.layout.shape)
 }
@@ -267,13 +299,13 @@ fn Tensor::scalar_op(self : Tensor, value : Double, multiply : Bool) -> Tensor {
 ///|
 /// Multiply by a scalar.
 pub fn Tensor::scale(self : Tensor, factor : Double) -> Tensor {
-  self.scalar_op(factor, true).with_parent(self, g => g.scale(factor))
+  self.scalar_op(Scale(factor)).with_parent(self, g => g.scale(factor))
 }
 
 ///|
 /// Add a scalar.
 pub fn Tensor::shift(self : Tensor, delta : Double) -> Tensor {
-  self.scalar_op(delta, false).with_parent(self, g => g)
+  self.scalar_op(Shift(delta)).with_parent(self, g => g)
 }
 
 ///|
