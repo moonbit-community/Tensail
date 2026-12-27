@@ -1,4 +1,5 @@
 import {
   "ZSeanYves/tensail",
+  "moonbitlang/core/int",
   "moonbitlang/core/random",
 }

@@ -13,6 +13,8 @@ pub let blas_backend : BlasBackend
 
 pub fn cat(ArrayView[Tensor], axis? : Int32) -> Tensor raise TensorError
 
+pub fn causal_mask(Int32, Int32, diagonal? : Int32) -> Mask raise TensorError
+
 pub fn eye(Int32, cols? : Int32, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
 pub fn from_bytes_le(BytesView, ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
@@ -144,6 +146,7 @@ pub fn Tensor::logsumexp(Self, axis? : Int32, keepdim? : Bool) -> Self raise Ten
 pub fn Tensor::lt(Self, Self) -> Mask raise TensorError
 pub fn Tensor::map_with_grad(Self, (Double) -> Double, derivative~ : (Double) -> Double) -> Self
 pub fn Tensor::masked_fill(Self, Mask, Double) -> Self raise TensorError
+pub fn Tensor::masked_softmax(Self, Mask, axis? : Int32) -> Self raise TensorError
 pub fn Tensor::matmul(Self, Self) -> Self raise TensorError
 pub fn Tensor::max(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::max_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError

@@ -251,3 +251,17 @@ pub fn Tensor::masked_fill(
 ) -> Tensor raise TensorError {
   mask.choose(scalar(value, dtype=self.dtype()), self)
 }
+
+///|
+/// Permit key positions up to the query position plus the specified diagonal.
+/// For cached decoding set diagonal to the number of preceding tokens.
+pub fn causal_mask(
+  queries : Int32,
+  keys : Int32,
+  diagonal~ : Int32 = 0,
+) -> Mask raise TensorError {
+  let shape = [queries, keys]
+  let n = checked_numel(shape)
+  let data = FixedArray::makei(n, i => i % keys - i / keys <= diagonal)
+  { data, layout: Layout::dense(shape), }
+}

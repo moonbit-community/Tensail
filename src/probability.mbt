@@ -21,10 +21,17 @@ fn partition(x : Tensor, axes : Array[Int32]) -> Partition raise TensorError {
 }
 
 ///|
+priv enum Normalization {
+  Probabilities
+  LogProbabilities
+  Masked
+}
+
+///|
 fn Tensor::normalize(
   self : Tensor,
   axis : Int32,
-  log_space : Bool,
+  kind : Normalization,
 ) -> Tensor raise TensorError {
   let a = axis_index(axis, self.rank().max(1))
   if self.numel() == 0 {
@@ -32,13 +39,20 @@ fn Tensor::normalize(
   }
   let axes = if self.rank() == 0 { [] } else { [a] }
   let p = partition(self, axes)
-  if log_space {
+  if kind is LogProbabilities {
     let result = p.shifted.sub(p.total.log())
     result.with_parent(self, g => {
       g.sub(result.exp().mul(g.sum_axes(axes, keepdim=true)))
     })
   } else {
-    let result = p.weights.div(p.total)
+    // A fully masked slice has zero exponential mass. Set its divisor to
+    // one so both the probabilities and their pullback are exactly zero.
+    let total = if kind is Masked {
+      p.total.map_raw(v => if v == 0 { 1.0 } else { v })
+    } else {
+      p.total
+    }
+    let result = p.weights.div(total)
     result.with_parent(self, g => {
       let correction = g.mul(result).sum_axes(axes, keepdim=true)
       g.sub(correction).mul(result)
@@ -52,7 +66,7 @@ pub fn Tensor::softmax(
   self : Tensor,
   axis~ : Int32 = -1,
 ) -> Tensor raise TensorError {
-  self.normalize(axis, false)
+  self.normalize(axis, Probabilities)
 }
 
 ///|
@@ -61,7 +75,7 @@ pub fn Tensor::log_softmax(
   self : Tensor,
   axis~ : Int32 = -1,
 ) -> Tensor raise TensorError {
-  self.normalize(axis, true)
+  self.normalize(axis, LogProbabilities)
 }
 
 ///|
@@ -90,4 +104,18 @@ pub fn Tensor::logsumexp(
   let probabilities = p.weights.div(p.total)
   let keep = plan.keep
   result.with_parent(self, g => g.reshape(keep).mul(probabilities))
+}
+
+///|
+/// True entries participate. Mask dimensions must broadcast to the logits.
+/// A slice with no permitted entries has zero probabilities and gradients.
+pub fn Tensor::masked_softmax(
+  self : Tensor,
+  mask : Mask,
+  axis~ : Int32 = -1,
+) -> Tensor raise TensorError {
+  let allowed = mask.broadcast_to(self.layout.shape)
+  self
+  .masked_fill(allowed.invert(), @double.neg_infinity)
+  .normalize(axis, Masked)
 }

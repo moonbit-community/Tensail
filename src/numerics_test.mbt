@@ -73,3 +73,15 @@ test "normalization on a suffix of a non-contiguous input" {
   ])
   assert_true(failure(() => constant.layer_norm([2])) is @tensail.ShapeError(_))
 }
+
+///|
+test "masked softmax gradients for partially masked columns and a fully masked row" {
+  let data = [0.8, -1.2, 0.7, 0.0, 0.6, 1.1, 0.3, 0.9, -0.5]
+  let mask = @tensail.causal_mask(3, 3, diagonal=-1)
+  gradcheck(data, [3, 3], x => x.masked_softmax(mask))
+  gradcheck(data, [3, 3], x => x.masked_softmax(mask, axis=0))
+  let cache = @tensail.causal_mask(2, 4, diagonal=2)
+  assert_eq(cache.to_array(), [true, true, true, false, true, true, true, true])
+  let bad = @tensail.zeros([2, 2])
+  assert_true(failure(() => bad.masked_softmax(mask)) is @tensail.ShapeError(_))
+}

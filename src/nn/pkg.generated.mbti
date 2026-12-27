@@ -20,6 +20,8 @@ pub fn mse_loss(@tensail.Tensor, @tensail.Tensor, reduction? : Reduction) -> @te
 
 pub fn nll_loss(@tensail.Tensor, @tensail.Indices, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
 
+pub fn scaled_dot_product_attention(@tensail.Tensor, @tensail.Tensor, @tensail.Tensor, mask? : @tensail.Mask, causal? : Bool, scale? : Double, dropout? : Dropout, mode? : Mode) -> @tensail.Tensor raise @tensail.TensorError
+
 // Errors
 
 // Types and methods
@@ -115,6 +117,17 @@ pub(all) enum Reduction {
   Sum
   Unreduced
 }
+
+pub struct SelfAttention {
+  qkv : Linear
+  output : Linear
+  // private fields
+}
+pub fn SelfAttention::SelfAttention(Int32, Int32, causal? : Bool, dropout? : Double, bias? : Bool, dtype? : @tensail.DType, rng? : @random.Rand) -> Self raise @tensail.TensorError
+pub fn SelfAttention::attend(Self, @tensail.Tensor, Mode, mask? : @tensail.Mask) -> @tensail.Tensor raise @tensail.TensorError
+pub fn SelfAttention::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
+pub fn SelfAttention::parameters(Self) -> Array[Parameter]
+pub impl Module for SelfAttention
 
 type Sequential
 pub fn Sequential::Sequential(ArrayView[&Module]) -> Self
