@@ -83,3 +83,35 @@ fn tiled_vector(
 ) -> VectorFn {
   fallback
 }
+
+///|
+fn native_pack_half(
+  _x : FixedArray[Float],
+  _y : FixedArray[UInt16],
+  _src : Int32,
+  _dst : Int32,
+  _n : Int32,
+) -> Bool {
+  false
+}
+
+///|
+fn native_unpack_half(
+  _x : FixedArray[UInt16],
+  _y : FixedArray[Float],
+  _src : Int32,
+  _dst : Int32,
+  _n : Int32,
+) -> Bool {
+  false
+}
+
+///|
+fn native_round_half(
+  _x : FixedArray[Float],
+  _y : FixedArray[Float],
+  _src : Int32,
+  _n : Int32,
+) -> Bool {
+  false
+}

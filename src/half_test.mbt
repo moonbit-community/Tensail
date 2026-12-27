@@ -117,3 +117,42 @@ test "accumulation does not repeatedly round to a 16-bit destination" {
     assert_eq(x.mean().item(), 1.0)
   }
 }
+
+///|
+test "Float32 conversion spans agree with the wide codec at every finite half midpoint" {
+  let words = FixedArray::make(65536, b'\x00')
+  for i in 0..<32768 {
+    words.unsafe_write_uint16_le(i * 2, i.to_uint16())
+  }
+  for dtype in [@tensail.F16, BF16] {
+    let n = if dtype == F16 { 0x7c00 } else { 0x7f80 }
+    let src = @tensail.from_bytes_le(Bytes::from_array(words), [32768], dtype~)
+    let values = src.cast(F64).to_array()
+    assert_eq(src.slice(0, 1, n).cast(F32).to_array(), values[1:n].to_owned())
+    let samples = [0.0F]
+    for i in 1..<n {
+      let midpoint = Float::from_double((values[i - 1] + values[i]) / 2)
+      let word = midpoint.reinterpret_as_uint()
+      for bits in [word - 1U, word, word + 1U] {
+        let v = Float::reinterpret_from_uint(bits)
+        samples.push(v)
+        samples.push(-v)
+      }
+    }
+    samples.append([
+      0.0F,
+      -0.0F,
+      65520.0F,
+      -65520.0F,
+      Float::reinterpret_from_uint(0x7f7f_ffffU),
+    ])
+    let x = @tensail.from_floats(samples, [samples.length()]).slice(
+      0,
+      1,
+      samples.length(),
+    )
+    let actual = compact_bytes(x.cast(dtype))
+    let expected = compact_bytes(x.cast(F64).cast(dtype))
+    assert_true(actual == expected)
+  }
+}

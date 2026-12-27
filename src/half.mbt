@@ -82,3 +82,66 @@ fn packed_format(dtype : DType) -> Half {
 fn Half::generate(self : Half, n : Int32, init : (Int32) -> Double) -> Buffer {
   Compact(self, FixedArray::makei(n, i => self.pack(init(i))))
 }
+
+///|
+/// BF16 shares the exponent of Float32. Bias the discarded half by the
+/// parity of the retained part. Handle NaNs before the integer addition.
+#inline
+fn bfloat_bits(v : Float) -> UInt32 {
+  let bits = v.reinterpret_as_uint()
+  if (bits & 0x7fff_ffffU) > 0x7f80_0000U {
+    return (bits & 0x8000_0000U) | 0x7fc0_0000U
+  }
+  (bits + 0x7fffU + ((bits >> 16) & 1U)) & 0xffff_0000U
+}
+
+///|
+/// Unit-stride runs include contiguous views with nonzero offsets.
+fn Half::pack_run(
+  self : Half,
+  x : FixedArray[Float],
+  y : FixedArray[UInt16],
+  src : Int32,
+  dst : Int32,
+  n : Int32,
+) -> Unit {
+  if self is BFloat16 {
+    let a = x.mut_view()
+    let b = y.mut_view()
+    for i in 0..<n {
+      b.unsafe_set(
+        dst + i,
+        (bfloat_bits(a.unsafe_get(src + i)) >> 16).to_uint16(),
+      )
+    }
+  } else if !native_pack_half(x, y, src, dst, n) {
+    for i in 0..<n {
+      y[dst + i] = self.pack(x[src + i].to_double())
+    }
+  }
+}
+
+///|
+fn Half::unpack_run(
+  self : Half,
+  x : FixedArray[UInt16],
+  y : FixedArray[Float],
+  src : Int32,
+  dst : Int32,
+  n : Int32,
+) -> Unit {
+  if self is BFloat16 {
+    let a = x.mut_view()
+    let b = y.mut_view()
+    for i in 0..<n {
+      b.unsafe_set(
+        dst + i,
+        Float::reinterpret_from_uint(a.unsafe_get(src + i).to_uint() << 16),
+      )
+    }
+  } else if !native_unpack_half(x, y, src, dst, n) {
+    for i in 0..<n {
+      y[dst + i] = Float::from_double(self.unpack(x[src + i]))
+    }
+  }
+}

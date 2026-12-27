@@ -72,5 +72,23 @@ pub fn DynamicPlan::autocast(
 /// Host BLAS accepts single precision, so widen immediately after rounding
 /// in one pass. Repeated products share this value until its final use.
 fn Tensor::round_operand(self : Tensor, kind : Half) -> Tensor {
-  self.map_raw(v => kind.unpack(kind.pack(v))).with_parent(self, g => g)
+  guard self.buf is Singles(x) else { abort("autocast requires Float32") }
+  let a = self.layout
+  let out = raw_floats(a.len)
+  if a.contiguous && kind is BFloat16 {
+    let src = x.mut_view()
+    let dst = out.mut_view()
+    for i in 0..<a.len {
+      dst.unsafe_set(
+        i,
+        Float::reinterpret_from_uint(bfloat_bits(src.unsafe_get(a.offset + i))),
+      )
+    }
+  } else if !(a.contiguous && native_round_half(x, out, a.offset, a.len)) {
+    for i in 0..<a.len {
+      let v = x[a.position(i)].to_double()
+      out[i] = Float::from_double(kind.unpack(kind.pack(v)))
+    }
+  }
+  dense(Singles(out), a.shape).with_parent(self, g => g)
 }

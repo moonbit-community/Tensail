@@ -241,3 +241,32 @@ fn tiled_vector(
     }
   }
 }
+
+///|
+#borrow(x, y)
+extern "c" fn native_pack_half(
+  x : FixedArray[Float],
+  y : FixedArray[UInt16],
+  src : Int32,
+  dst : Int32,
+  n : Int32,
+) -> Bool = "tensail_pack_half"
+
+///|
+#borrow(x, y)
+extern "c" fn native_unpack_half(
+  x : FixedArray[UInt16],
+  y : FixedArray[Float],
+  src : Int32,
+  dst : Int32,
+  n : Int32,
+) -> Bool = "tensail_unpack_half"
+
+///|
+#borrow(x, y)
+extern "c" fn native_round_half(
+  x : FixedArray[Float],
+  y : FixedArray[Float],
+  src : Int32,
+  n : Int32,
+) -> Bool = "tensail_round_half"

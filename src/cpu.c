@@ -168,3 +168,84 @@ MOONBIT_FFI_EXPORT int32_t tensail_trsm(
          unit ? Unit : NonUnit, n, cols, 1.0, a + ao, n, b + bo, n);
     return 1;
 }
+
+// Only select the native conversion when the target has an IEEE half
+// instruction. memcpy keeps the UInt16 backing storage free of type punning.
+// MoonBit builds native stubs for size, so use explicit NEON for full spans.
+#if defined(__aarch64__) && defined(__ARM_FP16_FORMAT_IEEE)
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+typedef __fp16 tensail_half;
+#define TENSAIL_NATIVE_HALF
+#elif defined(__F16C__) && defined(__FLT16_MANT_DIG__)
+typedef _Float16 tensail_half;
+#define TENSAIL_NATIVE_HALF
+#endif
+
+MOONBIT_FFI_EXPORT int32_t tensail_pack_half(const float *x, uint16_t *y,
+                                            int32_t src, int32_t dst, int32_t n) {
+#ifdef TENSAIL_NATIVE_HALF
+    int32_t i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    for (; i <= n - 8; i += 8) {
+        float16x4_t lo = vcvt_f16_f32(vld1q_f32(x + src + i));
+        float16x8_t v = vcvt_high_f16_f32(lo, vld1q_f32(x + src + i + 4));
+        uint16x8_t bits = vreinterpretq_u16_f16(v);
+        uint16x8_t abs = vandq_u16(bits, vdupq_n_u16(0x7fff));
+        uint16x8_t nan = vorrq_u16(vandq_u16(bits, vdupq_n_u16(0x8000)), vdupq_n_u16(0x7e00));
+        vst1q_u16(y + dst + i, vbslq_u16(vcgtq_u16(abs, vdupq_n_u16(0x7c00)), nan, bits));
+    }
+#endif
+    for (; i < n; i++) {
+        tensail_half v = (tensail_half)x[src+i];
+        uint16_t bits;
+        memcpy(&bits, &v, sizeof(bits));
+        if ((bits & 0x7fff) > 0x7c00) bits = (bits & 0x8000) | 0x7e00;
+        y[dst+i] = bits;
+    }
+    return 1;
+#else
+    (void)x; (void)y; (void)src; (void)dst; (void)n;
+    return 0;
+#endif
+}
+
+MOONBIT_FFI_EXPORT int32_t tensail_unpack_half(const uint16_t *x, float *y,
+                                              int32_t src, int32_t dst, int32_t n) {
+#ifdef TENSAIL_NATIVE_HALF
+    int32_t i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    for (; i <= n - 8; i += 8) {
+        float16x8_t v = vreinterpretq_f16_u16(vld1q_u16(x + src + i));
+        vst1q_f32(y + dst + i, vcvt_f32_f16(vget_low_f16(v)));
+        vst1q_f32(y + dst + i + 4, vcvt_high_f32_f16(v));
+    }
+#endif
+    for (; i < n; i++) {
+        tensail_half v;
+        memcpy(&v, x + src+i, sizeof(v));
+        y[dst+i] = (float)v;
+    }
+    return 1;
+#else
+    (void)x; (void)y; (void)src; (void)dst; (void)n;
+    return 0;
+#endif
+}
+
+MOONBIT_FFI_EXPORT int32_t tensail_round_half(const float *x, float *y,
+                                             int32_t src, int32_t n) {
+#ifdef TENSAIL_NATIVE_HALF
+    int32_t i = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    for (; i <= n - 4; i += 4)
+        vst1q_f32(y + i, vcvt_f32_f16(vcvt_f16_f32(vld1q_f32(x + src + i))));
+#endif
+    for (; i < n; i++) y[i] = (float)(tensail_half)x[src+i];
+    return 1;
+#else
+    (void)x; (void)y; (void)src; (void)n;
+    return 0;
+#endif
+}
