@@ -19,10 +19,9 @@ static void release_object(void *ptr) {
     }
 }
 
-static void *make_buffer(const float *src, int32_t elements) {
+static void *copy_buffer(const void *src, NSUInteger bytes) {
     @autoreleasepool {
         @try {
-            NSUInteger bytes = (NSUInteger)elements * sizeof(float);
             TensailBuffer *lease = [TensailBuffer new];
             lease.data = tensail_acquire(MAX(bytes, sizeof(float)));
             if (!lease.data) return NULL;
@@ -37,15 +36,30 @@ static void *make_buffer(const float *src, int32_t elements) {
     }
 }
 
-static int32_t download(void *ptr, float *out, int32_t elements) {
+static void *make_buffer(const float *src, int32_t n) {
+    return copy_buffer(src, (NSUInteger)n * sizeof(float));
+}
+
+static void *make_buffer16(const uint16_t *src, int32_t n) {
+    return copy_buffer(src, (NSUInteger)n * sizeof(uint16_t));
+}
+
+static int32_t read_buffer(void *ptr, void *out, NSUInteger bytes) {
     @autoreleasepool {
         TensailBuffer *lease = (__bridge TensailBuffer *)ptr;
-        NSUInteger bytes = (NSUInteger)elements * sizeof(float);
         if (bytes > lease.data.length) return 0;
         if (bytes) memcpy(out, lease.data.contents, bytes);
         tensail_download_bytes(bytes);
         return 1;
     }
+}
+
+static int32_t download(void *ptr, float *out, int32_t n) {
+    return read_buffer(ptr, out, (NSUInteger)n * sizeof(float));
+}
+
+static int32_t download16(void *ptr, uint16_t *out, int32_t n) {
+    return read_buffer(ptr, out, (NSUInteger)n * sizeof(uint16_t));
 }
 
 @protocol TensailStep
@@ -191,7 +205,7 @@ static void *make_matmul(int32_t left, int32_t right, int32_t dest, TensailGemm 
     return matrix_product(left, right, dest, g, MPSDataTypeFloat32);
 }
 
-void *tensail_metal_matmul_f16_v1(int32_t left, int32_t right, int32_t dest, TensailGemm g) {
+static void *make_matmul_f16(int32_t left, int32_t right, int32_t dest, TensailGemm g) {
     return matrix_product(left, right, dest, g, MPSDataTypeFloat16);
 }
 
@@ -243,4 +257,19 @@ const TensailMetalGraphV1 *tensail_metal_graph_v1(void) {
         submit, wait_for_command, tensail_metrics, tensail_trim
     };
     return &graph;
+}
+
+// The one-SIMD-group kernel targets 32-lane Apple GPUs and uses the
+// bfloat matrix type introduced in Metal 3.1.
+static int32_t simd_matrix(void) {
+    if (@available(macOS 14.0, *))
+        return [tensail_device supportsFamily:MTLGPUFamilyApple7];
+    return 0;
+}
+
+const TensailMetalPrecisionV1 *tensail_metal_precision_v1(void) {
+    static const TensailMetalPrecisionV1 precision = {
+        make_buffer16, download16, make_matmul_f16, simd_matrix,
+    };
+    return &precision;
 }

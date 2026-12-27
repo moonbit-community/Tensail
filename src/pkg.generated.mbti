@@ -41,6 +41,8 @@ pub fn linspace(Double, Double, Int32, dtype? : DType, requires_grad? : Bool) ->
 
 pub fn mask(ArrayView[Bool], ArrayView[Int32]) -> Mask raise TensorError
 
+pub fn metal_compact_available() -> Bool
+
 pub fn metal_metrics() -> MetalMetrics?
 
 pub fn metal_stats() -> MetalStats?
@@ -112,7 +114,7 @@ pub fn DynamicPlan::DynamicPlan(ArrayView[Array[Dim]], (Graph, Array[Expr]) -> A
 pub fn DynamicPlan::autocast(Self, DType) -> Self raise TensorError
 pub fn DynamicPlan::capture(ArrayView[Array[Dim]], (Array[Tensor]) -> Array[Tensor] raise TensorError, capacity? : Int32) -> Self raise TensorError
 pub fn DynamicPlan::clear_cache(Self) -> Unit
-pub fn DynamicPlan::metal(Self, ArrayView[Array[Int32]]) -> MetalPlan raise TensorError
+pub fn DynamicPlan::metal(Self, ArrayView[Array[Int32]], compact? : ArrayView[Int32]) -> MetalPlan raise TensorError
 pub fn DynamicPlan::prepare(Self, ArrayView[Tensor]) -> Plan raise TensorError
 pub fn DynamicPlan::run(Self, ArrayView[Tensor], fuse? : Bool) -> Array[Tensor] raise TensorError
 pub fn DynamicPlan::specialize(Self, ArrayView[Array[Int32]]) -> Plan raise TensorError
@@ -203,8 +205,10 @@ pub struct MetalMetrics {
 }
 
 type MetalPlan
+pub fn MetalPlan::input_dtypes(Self) -> Array[DType]
 pub fn MetalPlan::run(Self, ArrayView[MetalTensor]) -> Array[MetalTensor] raise TensorError
 pub fn MetalPlan::submit(Self, ArrayView[MetalTensor]) -> MetalJob raise TensorError
+pub fn MetalPlan::summary(Self) -> MetalSummary
 
 #derive(Eq, @debug.Debug)
 pub struct MetalStats {
@@ -224,12 +228,13 @@ pub struct MetalSummary {
 
 type MetalTensor
 pub fn MetalTensor::download(Self) -> Tensor raise TensorError
+pub fn MetalTensor::dtype(Self) -> DType
 pub fn MetalTensor::shape(Self) -> Array[Int32]
 
 type Plan
 pub fn Plan::autocast(Self, DType) -> Self raise TensorError
 pub fn Plan::input_shapes(Self) -> Array[Array[Int32]]
-pub fn Plan::metal(Self, fuse? : Bool) -> MetalPlan raise TensorError
+pub fn Plan::metal(Self, fuse? : Bool, compact? : ArrayView[Int32]) -> MetalPlan raise TensorError
 pub fn Plan::metal_summary(Self, fuse? : Bool) -> MetalSummary
 pub fn Plan::output_shapes(Self) -> Array[Array[Int32]]
 pub fn Plan::run(Self, ArrayView[Tensor], fuse? : Bool) -> Array[Tensor] raise TensorError

@@ -115,3 +115,30 @@ test "training dropout cannot freeze a random mask" {
   assert_eq(train.stats().entries, 0)
   assert_eq(@nn.compile(m, [Fixed(4)]).forward(x).to_array(), x.to_array())
 }
+
+///|
+test "autocast keeps reusable weight leaves compact and affine bias wide on device" {
+  guard @tensail.metal_compact_available() else { return }
+  let layer = @nn.Linear(5, 3, rng=@tensail.generator(101UL))
+  let x = @tensail.ones([4, 5])
+  let input = x.to_metal()
+  for autocast in [@tensail.F16, BF16] {
+    let model = @nn.compile(layer, [Symbol("N"), Fixed(5)], autocast~)
+    let expected = model.forward(x)
+    let before = @tensail.metal_metrics().unwrap()
+    check_values(model.forward_metal(input).download(), expected.to_array())
+    check_values(model.forward_metal(input).download(), expected.to_array())
+    let after = @tensail.metal_metrics().unwrap()
+    assert_eq(after.uploaded_bytes - before.uploaded_bytes, 42L)
+    assert_eq(after.steps - before.steps, 6L)
+    layer.weight.assign(layer.weight.value().shift(0.2))
+    check_values(
+      model.forward_metal(input).download(),
+      model.forward(x).to_array(),
+    )
+    assert_eq(
+      @tensail.metal_metrics().unwrap().uploaded_bytes - after.uploaded_bytes,
+      30L,
+    )
+  }
+}

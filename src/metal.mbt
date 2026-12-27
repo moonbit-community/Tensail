@@ -14,7 +14,10 @@ priv struct MetalDriver {
   download : (MetalHandle, FixedArray[Float]) -> Bool
   compute : (Bytes, FixedArray[Int32], Int32, Int32, FixedArray[Byte]) -> MetalHandle
   matmul : (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Bool, Bool, Bool) -> MetalHandle
-  f16_matmul : Bool
+  precision : Bool
+  simd_matrix : Bool
+  upload16 : (FixedArray[UInt16], Int32, Int32) -> MetalHandle
+  download16 : (MetalHandle, FixedArray[UInt16]) -> Bool
   submit : (FixedArray[MetalHandle], FixedArray[MetalHandle]) -> MetalHandle
   wait : (MetalHandle, FixedArray[Byte]) -> Bool
   metrics : (FixedArray[Int64]) -> Unit
@@ -75,9 +78,10 @@ pub fn trim_metal_cache() -> Unit {
 }
 
 ///|
-/// Immutable dense Float32 storage on the selected Metal device.
+/// Immutable dense Float32, Float16 or BFloat16 storage on the selected Metal device.
 struct MetalTensor {
   data : MetalHandle
+  dtype : DType
   shape : Array[Int32]
 }
 
@@ -86,18 +90,35 @@ struct MetalTensor {
 /// keep a transfer from silently severing the eager gradient graph.
 pub fn Tensor::to_metal(self : Tensor) -> MetalTensor raise TensorError {
   capture_forbidden("device transfer during capture")
-  guard self.dtype() == F32 else {
-    raise DTypeError("Metal graphs require Float32 inputs")
+  guard self.dtype() != F64 else {
+    raise DTypeError("Metal does not support Float64")
   }
   guard !self.requires_grad() else {
     raise GradientError("detach a tracked tensor before uploading it to Metal")
   }
   let driver = require_metal()
   let x = self.contiguous()
-  guard x.buf is Singles(values) else { raise DTypeError("expected Float32") }
-  let data = (driver.upload)(values, x.layout.offset, x.numel())
+  let data = match x.buf {
+    Singles(values) => (driver.upload)(values, x.layout.offset, x.numel())
+    Compact(_, values) if driver.precision =>
+      (driver.upload16)(values, x.layout.offset, x.numel())
+    Compact(_) => raise DeviceError("Metal plugin lacks compact transfers")
+    Doubles(_) => raise DTypeError("Metal does not support Float64")
+  }
   guard (driver.valid)(data) else { raise DeviceError("Metal upload failed") }
-  { data, shape: x.layout.shape, }
+  { data, dtype: x.dtype(), shape: x.layout.shape, }
+}
+
+///|
+/// Physical storage format of this device allocation.
+pub fn MetalTensor::dtype(self : MetalTensor) -> DType {
+  self.dtype
+}
+
+///|
+/// Whether the loaded plugin supports direct 16-bit transfers and FP16 MPS products.
+pub fn metal_compact_available() -> Bool {
+  metal_driver is Some(driver) && driver.precision
 }
 
 ///|
@@ -110,6 +131,13 @@ pub fn MetalTensor::shape(self : MetalTensor) -> Array[Int32] {
 /// Copy a completed result to a new, detached MoonBit tensor.
 pub fn MetalTensor::download(self : MetalTensor) -> Tensor raise TensorError {
   let driver = require_metal()
+  if self.dtype is (F16 | BF16) {
+    let out = FixedArray::make(product(self.shape), (0 : UInt16))
+    guard (driver.download16)(self.data, out) else {
+      raise DeviceError("Metal download failed")
+    }
+    return dense(Compact(packed_format(self.dtype), out), self.shape)
+  }
   let out = raw_floats(product(self.shape))
   guard (driver.download)(self.data, out) else {
     raise DeviceError("Metal download failed")
@@ -122,8 +150,23 @@ pub fn MetalTensor::download(self : MetalTensor) -> Tensor raise TensorError {
 struct MetalPlan {
   plan : Plan
   kernels : FixedArray[MetalHandle]
+  requested : Array[Int32]
+  formats : Array[DType]
+  summary : MetalSummary
   capacities : Array[Int32]
   outputs : Array[Int32]
+}
+
+///|
+/// Required physical input formats in positional order.
+pub fn MetalPlan::input_dtypes(self : MetalPlan) -> Array[DType] {
+  self.formats.copy()
+}
+
+///|
+/// Compiled cost after eliding conversions for compact inputs.
+pub fn MetalPlan::summary(self : MetalPlan) -> MetalSummary {
+  self.summary
 }
 
 ///|
@@ -157,6 +200,9 @@ pub fn MetalPlan::submit(
   self.plan.check_count(inputs.length())
   for i, x in inputs {
     self.plan.check_input(i, x.shape)
+    guard x.dtype == self.formats[i] else {
+      raise DTypeError("Metal input \{i} has the wrong storage precision")
+    }
   }
   let count = inputs.length()
   let buffers = FixedArray::makei(count + self.capacities.length(), i => {
@@ -171,6 +217,7 @@ pub fn MetalPlan::submit(
   })
   let results : Array[MetalTensor] = Array::makei(self.outputs.length(), i => {
     data: buffers[self.outputs[i]],
+    dtype: F32,
     shape: self.plan.nodes[self.plan.outputs[i]].shape,
   })
   if self.kernels.length() == 0 {
@@ -207,14 +254,18 @@ pub fn MetalPlan::run(
 }
 
 ///|
-/// Compile Float32 pipelines once, including shape-specialized broadcasts.
+/// Compile shape-specialized pipelines. Supply compact input indices to
+/// request 16-bit uploads for eligible autocast operands. Inspect input_dtypes
+/// before binding tensors. Shared Float32 uses take precedence.
 /// Pass fuse=false to measure the same operations with explicit intermediates.
 pub fn Plan::metal(
   self : Plan,
   fuse~ : Bool = true,
+  compact~ : ArrayView[Int32] = [],
 ) -> MetalPlan raise TensorError {
   let driver = require_metal()
-  let schedule = self.schedule(fuse)
+  let formats = self.input_formats(compact, driver.precision)
+  let schedule = self.schedule(fuse, formats~)
   let kernels = []
   fn append_shader(
     shader : Shader,
@@ -283,7 +334,17 @@ pub fn Plan::metal(
         }
         let a = self.nodes[step.args[0]].op.operand_type()
         let b = self.nodes[step.args[1]].op.operand_type()
-        let mps = a == b && (a == F32 || (a == F16 && driver.f16_matmul))
+        if driver.simd_matrix &&
+          a == b &&
+          (a == BF16 || a == F16) &&
+          dims.m % 32 == 0 &&
+          dims.n % 32 == 0 &&
+          dims.k > 0 &&
+          dims.k % 8 == 0 {
+          append_shader(step.simd_product(self, dims, a), slots + [dest])
+          continue
+        }
+        let mps = a == b && (a == F32 || (a == F16 && driver.precision))
         if mps && step.mps_shape(self, dims) is Some((rows, count)) {
           let op = (driver.matmul)(
             slots[0],
@@ -319,6 +380,9 @@ pub fn Plan::metal(
   }
   {
     plan: self,
+    requested: compact.to_owned(),
+    formats,
+    summary: schedule.summary,
     kernels: FixedArray::from_array(kernels),
     capacities: schedule.capacities,
     outputs: self.outputs.map(id => schedule.slots[id]),

@@ -24,6 +24,12 @@ fn Step::mps_shape(
 }
 
 ///|
+fn Plan::batch_index(self : Plan, id : Int32, batch : Array[Int32]) -> String {
+  let shape = self.nodes[id].shape
+  metal_index(shape[:(shape.length() - 2).max(0)], batch, "batch")
+}
+
+///|
 /// A product with independently broadcast batch axes cannot be represented
 /// by one common MPS batch stride. Use one tiled dispatch, without packing
 /// repeated copies of either operand or encoding a command per matrix.
@@ -37,12 +43,8 @@ fn Step::batch_shader(
   if k == 0 {
     return self.fill_shader(size, "0.0f")
   }
-  fn base(id : Int32) -> String {
-    let shape = plan.nodes[id].shape
-    metal_index(shape[:(shape.length() - 2).max(0)], batch, "batch")
-  }
-  let a = base(self.args[0])
-  let b = base(self.args[1])
+  let a = plan.batch_index(self.args[0], batch)
+  let b = plan.batch_index(self.args[1], batch)
   let lhs = if dims.ta { "p * \{m}u + row" } else { "row * \{k}u + p" }
   let rhs = if dims.tb { "col * \{k}u + q" } else { "q * \{n}u + col" }
   let (ah, load_a) = plan.nodes[self.args[0]].op
@@ -76,4 +78,63 @@ fn Step::batch_shader(
     $|        out[(batch * \{m}u + row) * \{n}u + col] = sum;
     $|}
   { source, groups: tiles * product(batch), threads: 256, }
+}
+
+///|
+/// One SIMD group computes a full output tile. Each 8x8 operand fragment
+/// participates in four products before the next contraction slice.
+fn Step::simd_product(
+  self : Step,
+  plan : Plan,
+  dims : GemmShape,
+  dtype : DType,
+) -> Shader {
+  let { m, n, k, batch, ta, tb, .. } = dims
+  let a = plan.batch_index(self.args[0], batch)
+  let b = plan.batch_index(self.args[1], batch)
+  let storage = if dtype == BF16 { "bfloat" } else { "half" }
+  let lda = if ta { m } else { k }
+  let ldb = if tb { k } else { n }
+  let ia = if ta {
+    "t * \{m}u + row + 8u * r"
+  } else {
+    "(row + 8u * r) * \{k}u + t"
+  }
+  let ib = if tb {
+    "(col + 8u * c) * \{k}u + t"
+  } else {
+    "t * \{n}u + col + 8u * c"
+  }
+  let across = n / 32
+  let tiles = m / 32 * across
+  let source =
+    $|\{METAL_PRELUDE}
+    $|#include <metal_simdgroup_matrix>
+    $|kernel void tensail(device const \{storage} *a [[buffer(0)]],
+    $|    device const \{storage} *b [[buffer(1)]], device float *out [[buffer(2)]],
+    $|    uint group [[threadgroup_position_in_grid]]) {
+    $|    uint batch = group / \{tiles}u, tile = group % \{tiles}u;
+    $|    uint row = tile / \{across}u * 32u, col = tile % \{across}u * 32u;
+    $|    uint startA = (\{a}) * \{m * k}u, startB = (\{b}) * \{k * n}u;
+    $|    simdgroup_float8x8 sum[4][4];
+    $|    for (uint r = 0; r < 4; ++r)
+    $|        for (uint c = 0; c < 4; ++c)
+    $|            sum[r][c] = make_filled_simdgroup_matrix<float,8,8>(0.0f);
+    $|    for (uint t = 0; t < \{k}u; t += 8) {
+    $|        simdgroup_matrix<\{storage},8,8> x[4], y[4];
+    $|        for (uint r = 0; r < 4; ++r)
+    $|            simdgroup_load(x[r], a + startA + (\{ia}), \{lda}, ulong2(0), \{ta});
+    $|        for (uint c = 0; c < 4; ++c)
+    $|            simdgroup_load(y[c], b + startB + (\{ib}), \{ldb}, ulong2(0), \{tb});
+    $|        for (uint r = 0; r < 4; ++r)
+    $|            for (uint c = 0; c < 4; ++c)
+    $|                simdgroup_multiply_accumulate(sum[r][c], x[r], y[c], sum[r][c]);
+    $|    }
+    $|    for (uint r = 0; r < 4; ++r)
+    $|        for (uint c = 0; c < 4; ++c) {
+    $|            uint index = (batch * \{m}u + row + 8u * r) * \{n}u + col + 8u * c;
+    $|            simdgroup_store(sum[r][c], out + index, \{n});
+    $|        }
+    $|}
+  { source, groups: tiles * product(batch), threads: 32, }
 }

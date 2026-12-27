@@ -37,6 +37,13 @@ typedef struct {
 
 const TensailMetalGraphV1 *tensail_metal_graph_v1(void);
 
-// Optional graph extension. The v1 table stays layout-compatible.
-// Inputs are dense IEEE binary16 matrices, the output is Float32.
-void *tensail_metal_matmul_f16_v1(int32_t left, int32_t right, int32_t dest, TensailGemm);
+// Optional precision extension. Keep the original graph table compatible.
+// All sizes count elements; even an odd number of 16-bit values is exact.
+typedef struct {
+    void *(*buffer16)(const uint16_t *source, int32_t elements);
+    int32_t (*download16)(void *, uint16_t *out, int32_t elements);
+    void *(*matmul_f16)(int32_t, int32_t, int32_t, TensailGemm);
+    int32_t (*simd_matrix)(void);
+} TensailMetalPrecisionV1;
+
+const TensailMetalPrecisionV1 *tensail_metal_precision_v1(void);

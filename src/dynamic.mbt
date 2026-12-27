@@ -253,12 +253,13 @@ pub fn DynamicPlan::run(
 pub fn DynamicPlan::metal(
   self : DynamicPlan,
   shapes : ArrayView[Array[Int32]],
+  compact~ : ArrayView[Int32] = [],
 ) -> MetalPlan raise TensorError {
   let entry = self.lookup(shapes)
-  if entry.metal is Some(executable) {
+  if entry.metal is Some(executable) && executable.requested[:] == compact {
     return executable
   }
-  let executable = entry.plan.metal()
+  let executable = entry.plan.metal(compact~)
   entry.metal = Some(executable)
   executable
 }

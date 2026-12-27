@@ -48,3 +48,54 @@ fn DType::metal_operand(
   }
   ("device const \{storage} *a\{i} [[buffer(\{i})]]", load)
 }
+
+///|
+/// A compact input must be private to packing operations of exactly one
+/// format, including uses through reshape/detach aliases. A returned alias
+/// or a residual branch needs the original Float32 values.
+fn Plan::input_formats(
+  self : Plan,
+  requested : ArrayView[Int32],
+  available : Bool,
+) -> Array[DType] raise TensorError {
+  let formats = Array::make(self.input_count, F32)
+  if requested.is_empty() {
+    return formats
+  }
+  let eligible = Array::make(self.input_count, false)
+  for i in requested {
+    guard i >= 0 && i < self.input_count else {
+      raise IndexError("invalid compact input \{i}")
+    }
+    eligible[i] = true
+  }
+  if !available || !self.mixed {
+    return formats
+  }
+  let owners = self.owners()
+  for output in self.outputs {
+    let id = owners[output]
+    if id < self.input_count {
+      eligible[id] = false
+    }
+  }
+  for i, node in self.nodes {
+    if owners[i] != i {
+      continue
+    }
+    for arg in node.args {
+      let id = owners[arg]
+      if id >= self.input_count || !eligible[id] {
+        continue
+      }
+      if node.op is Pack(kind) &&
+        (formats[id] == F32 || formats[id] == kind.dtype()) {
+        formats[id] = kind.dtype()
+      } else {
+        formats[id] = F32
+        eligible[id] = false
+      }
+    }
+  }
+  formats
+}

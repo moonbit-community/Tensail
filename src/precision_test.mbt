@@ -137,3 +137,89 @@ test "mixed dynamic matrix products handle independent batches and empty contrac
   }
   assert_eq(p.stats().entries, 0)
 }
+
+///|
+test "full SIMD tiles handle every transpose pair and independently broadcast batches" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let rng = @tensail.generator(3737UL)
+  let a = @tensail.randn([2, 1, 32, 24], rng~)
+  let b = @tensail.randn([1, 3, 24, 64], rng~)
+  for dtype in [@tensail.F16, BF16] {
+    let expected = a
+      .cast(dtype)
+      .cast(F32)
+      .matmul(b.cast(dtype).cast(F32))
+      .to_array()
+    for (ta, tb) in [(true, true), (true, false), (false, true), (false, false)] {
+      let x = if ta { a.t() } else { a }
+      let y = if tb { b.t() } else { b }
+      let g = @tensail.Graph()
+      let z = g
+        .input(x.shape())
+        .matmul(g.input(y.shape()), transpose_a=ta, transpose_b=tb)
+      let plan = g.compile([z]).autocast(dtype).metal()
+      let out = plan.run([x.to_metal(), y.to_metal()])[0].download()
+      assert_close(out, expected, atol=1.0e-5)
+    }
+  }
+}
+
+///|
+test "compact Metal uploads preserve bits, offsets, strides and exact byte counts" {
+  guard @tensail.metal_compact_available() else { return }
+  let bytes = FixedArray::make(131072, b'\x00')
+  for i in 0..<65536 {
+    bytes.unsafe_write_uint16_le(i * 2, i.to_uint16())
+  }
+  for dtype in [@tensail.F16, BF16] {
+    let x = @tensail.from_bytes_le(Bytes::from_array(bytes), [65536], dtype~)
+    for t in [x, x.slice(0, 1, 6), x.flip(0), x.slice(0, 1, 1)] {
+      let before = @tensail.metal_metrics().unwrap()
+      let y = t.to_metal()
+      assert_eq(y.dtype(), dtype)
+      assert_eq(compact_bytes(y.download()), compact_bytes(t))
+      let after = @tensail.metal_metrics().unwrap()
+      assert_eq(after.uploaded_bytes - before.uploaded_bytes, t.nbytes())
+      assert_eq(after.downloaded_bytes - before.downloaded_bytes, t.nbytes())
+    }
+  }
+}
+
+///|
+test "prepacking respects aliases, dtype checks, and mixed consumers" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let g = @tensail.Graph()
+  let x = g.input([3, 5])
+  let w = g.input([5, 5])
+  let y = x.matmul(w.detach())
+  let a = @tensail.arange(15).reshape([3, 5])
+  let b = @tensail.arange(25).reshape([5, 5]).scale(0.11111)
+  for dtype in [@tensail.F16, BF16] {
+    let plan = g.compile([y.add(x)]).autocast(dtype)
+    let device = plan.metal(compact=[0, 1])
+    let format = if @tensail.metal_compact_available() {
+      dtype
+    } else {
+      @tensail.F32
+    }
+    assert_eq(device.input_dtypes(), [@tensail.F32, format])
+    let inputs = [a.to_metal(), b.cast(format).to_metal()]
+    let out = device.run(inputs)[0].download()
+    assert_close(out, plan.run([a, b])[0].to_array(), atol=1.0e-5)
+    assert_true(
+      failure(() => plan.metal(compact=[2])) is @tensail.IndexError(_),
+    )
+    if format != F32 {
+      assert_eq(device.summary().steps, plan.metal_summary().steps - 1)
+      assert_true(
+        failure(() => device.run([inputs[0], b.to_metal()]))
+        is @tensail.DTypeError(_),
+      )
+      assert_true(
+        failure(() => plan.metal().run(inputs)) is @tensail.DTypeError(_),
+      )
+    }
+    let escaped = g.compile([y, w.detach().reshape([25])]).autocast(dtype)
+    assert_eq(escaped.metal(compact=[0, 1]).input_dtypes(), [format, F32])
+  }
+}

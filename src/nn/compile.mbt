@@ -14,6 +14,7 @@ struct CompiledModule {
   mode : Mode
   program : @tensail.DynamicPlan
   uploaded : Array[Uploaded?]
+  compact : Array[Int32]
 }
 
 ///|
@@ -40,7 +41,18 @@ pub fn compile(
     None => program
     Some(dtype) => program.autocast(dtype)
   }
-  { params, program, mode, uploaded: Array::make(params.length(), None), }
+  let compact = if autocast is Some(_) {
+    Array::makei(params.length(), i => i + 1)
+  } else {
+    []
+  }
+  {
+    params,
+    program,
+    mode,
+    compact,
+    uploaded: Array::make(params.length(), None),
+  }
 }
 
 ///|
@@ -83,16 +95,24 @@ pub fn CompiledModule::forward_metal(
   }
   let shapes = [x.shape()]
   for p in self.params {
+    guard p.value().dtype() == F32 else {
+      raise @tensail.DTypeError(
+        "Metal module replay requires Float32 model parameters",
+      )
+    }
     shapes.push(p.value().shape())
   }
-  let executable = self.program.metal(shapes)
+  let executable = self.program.metal(shapes, compact=self.compact)
+  let formats = executable.input_dtypes()
   let args = [x]
   for i, p in self.params {
     let leaf = p.value()
-    if self.uploaded[i] is Some(cached) && physical_equal(cached.leaf, leaf) {
+    if self.uploaded[i] is Some(cached) &&
+      physical_equal(cached.leaf, leaf) &&
+      cached.value.dtype() == formats[i + 1] {
       args.push(cached.value)
     } else {
-      let value = leaf.detach().to_metal()
+      let value = leaf.detach().cast(formats[i + 1]).to_metal()
       self.uploaded[i] = Some({ leaf, value, })
       args.push(value)
     }

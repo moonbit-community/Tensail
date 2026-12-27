@@ -184,12 +184,7 @@ fn reserve_slot(
 }
 
 ///|
-fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
-  let steps = self.groups(fuse)
-  let slots = Array::make(self.nodes.length(), -1)
-  for i in 0..<self.input_count {
-    slots[i] = i
-  }
+fn Plan::owners(self : Plan) -> Array[Int32] {
   // Metadata-only aliases share a single lifetime with the original
   // owner, including chains retained as outputs.
   let owners = Array::makei(self.nodes.length(), i => i)
@@ -197,6 +192,36 @@ fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
     if node.op is Reshape || node.op is Detach {
       owners[i] = owners[node.args[0]]
     }
+  }
+  owners
+}
+
+///|
+fn Plan::schedule(
+  self : Plan,
+  fuse : Bool,
+  formats? : Array[DType],
+) -> Schedule {
+  let owners = self.owners()
+  let steps = self.groups(fuse)
+  if formats is Some(types) {
+    // A 16-bit input is already in the physical format of every pack
+    // operation consuming it. Redirect those slots to the caller's buffer.
+    steps.retain(step => {
+      let node = self.nodes[step.result]
+      if node.op is Pack(kind) {
+        let id = owners[node.args[0]]
+        if id < self.input_count && types[id] == kind.dtype() {
+          owners[step.result] = id
+          return false
+        }
+      }
+      true
+    })
+  }
+  let slots = Array::make(self.nodes.length(), -1)
+  for i in 0..<self.input_count {
+    slots[i] = i
   }
   let live = Array::make(self.nodes.length(), 0)
   let returned = Array::make(self.nodes.length(), false)

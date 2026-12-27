@@ -34,7 +34,25 @@ extern "c" fn graph_compute(
 ) -> MetalHandle = "tensail_graph_compute"
 
 ///|
-extern "c" fn graph_has_f16_matmul() -> Bool = "tensail_graph_has_f16_matmul"
+extern "c" fn graph_has_precision() -> Bool = "tensail_graph_has_precision"
+
+///|
+extern "c" fn graph_simd_matrix() -> Bool = "tensail_graph_simd_matrix"
+
+///|
+#borrow(data)
+extern "c" fn graph_upload16(
+  data : FixedArray[UInt16],
+  offset : Int32,
+  n : Int32,
+) -> MetalHandle = "tensail_graph_upload16"
+
+///|
+#borrow(buffer, out)
+extern "c" fn graph_download16(
+  buffer : MetalHandle,
+  out : FixedArray[UInt16],
+) -> Bool = "tensail_graph_download16"
 
 ///|
 extern "c" fn graph_matmul(
@@ -82,7 +100,10 @@ let metal_driver : MetalDriver? = if blas_backend == Accelerate &&
     download: graph_download,
     compute: graph_compute,
     matmul: graph_matmul,
-    f16_matmul: graph_has_f16_matmul(),
+    precision: graph_has_precision(),
+    simd_matrix: graph_simd_matrix(),
+    upload16: graph_upload16,
+    download16: graph_download16,
     submit: graph_submit,
     wait: graph_wait,
     metrics: graph_metrics,
