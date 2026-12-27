@@ -191,6 +191,7 @@ fn DynamicPlan::lookup(
       }
     }
     if matches {
+      entry.plan.check_precision(samples)
       self.hits += 1L
       if i != self.entries.length() - 1 {
         self.entries.push(self.entries.remove(i))
@@ -204,7 +205,8 @@ fn DynamicPlan::lookup(
     self.building = false
   }
   let plan = (self.build)(shapes.to_owned(), samples)
-  // Do not evict a working plan if shape inference or tracing failed.
+  plan.check_precision(samples)
+  // Publish only after shape inference, tracing and input validation succeed.
   let entry = { plan, metal: None, }
   self.misses += 1L
   if self.entries.length() == self.capacity {

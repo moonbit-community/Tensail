@@ -113,6 +113,21 @@ fn Plan::check_input(
 }
 
 ///|
+/// A plan containing Pack requires Float32 source tensors. Shape-only
+/// specialization can defer this check until concrete inputs are bound.
+fn Plan::check_precision(
+  self : Plan,
+  inputs : ArrayView[Tensor]?,
+) -> Unit raise TensorError {
+  if self.mixed &&
+    inputs is Some(xs) &&
+    !xs.is_empty() &&
+    xs[0].buf.dtype() != F32 {
+    raise DTypeError("autocast requires Float32 inputs")
+  }
+}
+
+///|
 fn Pointwise::eval(self : Pointwise, x : Tensor) -> Tensor {
   match self {
     Scalar(Scale(value)) => x.scale(value)
@@ -190,9 +205,7 @@ pub fn Plan::run(
     values[i] = Some(x)
   }
   let dtype = if inputs.is_empty() { F32 } else { inputs[0].dtype() }
-  guard !self.mixed || dtype == F32 else {
-    raise DTypeError("autocast requires Float32 inputs")
-  }
+  self.check_precision(Some(inputs))
   let tile = fuse && !tracking && (dtype == F32 || dtype == F64)
   let remaining = self.uses.copy()
   let mut i = self.input_count

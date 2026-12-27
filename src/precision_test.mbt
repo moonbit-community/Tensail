@@ -223,3 +223,22 @@ test "prepacking respects aliases, dtype checks, and mixed consumers" {
     assert_eq(escaped.metal(compact=[0, 1]).input_dtypes(), [format, F32])
   }
 }
+
+///|
+test "rejected autocast inputs cannot displace a valid dynamic plan" {
+  let plan = @tensail.DynamicPlan::capture(
+    [[Symbol("N"), Fixed(3)]],
+    xs => [xs[0].matmul(xs[0].t())],
+    capacity=1,
+  ).autocast(F16)
+  let a = @tensail.ones([2, 3])
+  let cached = plan.prepare([a])
+  let before = plan.stats()
+  for n in [2, 4] {
+    let x = @tensail.ones([n, 3], dtype=F64)
+    assert_true(failure(() => plan.prepare([x])) is @tensail.DTypeError(_))
+    assert_true(failure(() => plan.run([x])) is @tensail.DTypeError(_))
+  }
+  assert_eq(plan.stats(), before)
+  assert_true(physical_equal(cached, plan.prepare([a])))
+}
