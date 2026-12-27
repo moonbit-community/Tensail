@@ -31,6 +31,8 @@ priv enum Operation {
   Matmul(GemmShape)
   Sum(axis~ : Int32?, keepdim~ : Bool, mean~ : Bool)
   Softmax(log~ : Bool)
+  Normalize(suffix~ : Array[Int32], eps~ : Double, center~ : Bool)
+  NormGrad(suffix~ : Array[Int32], eps~ : Double, center~ : Bool)
 }
 
 ///|
@@ -325,4 +327,37 @@ pub fn Expr::broadcast_to(
   }
   ignore(Layout::dense(self.dims()).expand(dims))
   self.graph.record(Expand, [self.id], dims)
+}
+
+///|
+fn Expr::normalize(
+  self : Expr,
+  normalized_shape : ArrayView[Int32],
+  eps : Double,
+  center : Bool,
+) -> Expr raise TensorError {
+  ignore(normalized_width(self.dims(), normalized_shape, eps))
+  let suffix = normalized_shape.to_owned()
+  self.graph.record(Normalize(suffix~, eps~, center~), [self.id], self.dims())
+}
+
+///|
+/// Population layer normalization over the given shape suffix.
+/// Multiply and add a broadcast weight and bias for an affine layer.
+pub fn Expr::layer_norm(
+  self : Expr,
+  normalized_shape : ArrayView[Int32],
+  eps~ : Double = 1.0e-5,
+) -> Expr raise TensorError {
+  self.normalize(normalized_shape, eps, true)
+}
+
+///|
+/// Root mean square normalization over the given shape suffix.
+pub fn Expr::rms_norm(
+  self : Expr,
+  normalized_shape : ArrayView[Int32],
+  eps~ : Double = 1.0e-6,
+) -> Expr raise TensorError {
+  self.normalize(normalized_shape, eps, false)
 }

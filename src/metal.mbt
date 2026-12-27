@@ -235,7 +235,7 @@ pub fn Plan::metal(
     kernels.push(op)
   }
   for step in schedule.steps {
-    let node = self.nodes[step.result]
+    let node = self.nodes[step.root]
     let size = product(node.shape)
     if size == 0 {
       continue
@@ -247,6 +247,17 @@ pub fn Plan::metal(
       Fill(_) | Expand | Map(_) | Zip(_) => step.map_shader(self, size)
       Sum(axis~, mean~, ..) => step.sum_shader(self, size, axis, mean)
       Softmax(log~) => step.softmax_shader(self, size, log)
+      NormGrad(suffix~, eps~, center~) =>
+        step.norm_shader(
+          self,
+          size,
+          product(suffix),
+          eps,
+          center,
+          backward=true,
+        )
+      Normalize(suffix~, eps~, center~) =>
+        step.norm_shader(self, size, product(suffix), eps, center)
       Matmul(dims) => {
         if step.mps_shape(self, dims) is Some((rows, count)) {
           let op = (driver.matmul)(

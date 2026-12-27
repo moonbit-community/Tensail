@@ -246,3 +246,28 @@ test "long reductions share a bounded workspace and divide by the true width" {
   let z = @tensail.full(v.shape(), 2.0).to_metal()
   assert_eq(p.metal().run([z])[0].download().item(), 9)
 }
+
+///|
+test "Metal normalization preserves large offsets and long rows without full scratch" {
+  let g = @tensail.Graph()
+  let x = g.input([3, 4099])
+  let norm = x.layer_norm([4099])
+  let rms = x.rms_norm([4099])
+  let p = g.compile([norm, rms])
+  assert_true(failure(() => x.layer_norm([])) is @tensail.ShapeError(_))
+  assert_true(failure(() => x.rms_norm([4098])) is @tensail.ShapeError(_))
+  assert_true(
+    failure(() => x.rms_norm([4099], eps=0.0)) is @tensail.InvalidArgument(_),
+  )
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let values = @tensail.generate(x.shape(), i => {
+    match i / 4099 {
+      0 => 1.0e6 + (i % 13).to_double() * 0.125
+      1 => 0.0
+      _ => (i % 3 - 1).to_double() * 1.0e20
+    }
+  })
+  compare_metal(p, [values])
+  let tiny = g.compile([x.layer_norm([4099], eps=1.0e-100)])
+  assert_true(failure(() => tiny.metal()) is @tensail.DeviceError(_))
+}

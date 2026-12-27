@@ -22,6 +22,7 @@ pub fn Plan::metal_summary(self : Plan, fuse~ : Bool = true) -> MetalSummary {
 /// compute thread-local values at a common logical index.
 priv struct Step {
   result : Int32
+  root : Int32
   body : Array[Int32]
   args : Array[Int32]
   partitions : Int32
@@ -32,6 +33,14 @@ priv struct Step {
 /// external operands. Leave room for the destination and stay well
 /// below Metal's per-kernel buffer argument limit.
 const MAX_STEP_OPS : Int32 = 15
+
+///|
+fn Operation::is_map(self : Operation) -> Bool {
+  match self {
+    Map(_) | Zip(_) | Expand | Fill(_) => true
+    _ => false
+  }
+}
 
 ///|
 fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
@@ -45,14 +54,21 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
     if node.op is Reshape {
       continue
     }
-    if node.op is Matmul(_) {
-      steps.push({ result: i, body: [i], args: node.args, partitions: 1, })
+    if node.op is Matmul(_) || node.op is NormGrad(_) {
+      steps.push({
+        result: i,
+        root: i,
+        body: [i],
+        args: node.args,
+        partitions: 1,
+      })
       continue
     }
     let domain = match node.op {
       Sum(_) | Softmax(_) => self.nodes[node.args[0]].shape
       _ => node.shape
     }
+    let mut root = i
     let pending = node.args.copy()
     let body = [i]
     let args = []
@@ -72,20 +88,30 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
         }
       }
       let producer = self.nodes[id]
+      let row = producer.op is Softmax(_) || producer.op is Normalize(_)
+      let can_absorb = producer.op.is_map() ||
+        (row && self.nodes[root].op.is_map())
       if fuse &&
+        can_absorb &&
         body.length() < MAX_STEP_OPS &&
         edges == self.uses[id] &&
-        (
-          producer.op is Map(_) ||
-          producer.op is Zip(_) ||
-          producer.op is Expand ||
-          producer.op is Fill(_)
-        ) &&
         producer.shape == domain {
+        if row {
+          // Only one collective in a group. Keep other tail dependencies
+          // as bindings so the load and store functions never refer to one
+          // another's thread-local variables.
+          root = id
+          for arg in pending {
+            if !args.contains(arg) {
+              args.push(arg)
+            }
+          }
+          pending.clear()
+        }
         absorbed[id] = true
         body.push(id)
         pending.append(producer.args)
-      } else {
+      } else if !args.contains(id) {
         args.push(id)
       }
     }
@@ -98,7 +124,7 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
     } else {
       1
     }
-    steps.push({ result: i, body: body.rev(), args, partitions, })
+    steps.push({ result: i, root, body: body.rev(), args, partitions, })
   }
   steps.rev()
 }

@@ -34,7 +34,7 @@ fn Step::row_shader(
   body : (String, Int32) -> String,
 ) -> Shader {
   let threads = if width <= 64 { 32 } else if width <= 256 { 64 } else { 256 }
-  let input = plan.nodes[self.result].args[0]
+  let input = plan.nodes[self.root].args[0]
   let (head, params) = self.load_function(plan, input)
   let args = metal_arguments(self.args.length())
   let source =
@@ -88,6 +88,18 @@ fn Step::sum_shader(
 }
 
 ///|
+/// Each thread owns the same columns throughout a row. If its working set
+/// is too large for registers, it can spill into the unpublished output.
+fn row_storage(width : Int32, threads : Int32) -> (String, String) {
+  let chunks = (width - 1) / threads + 1
+  if chunks <= 16 {
+    ("float values[\{chunks}];", "values[j / \{threads}u]")
+  } else {
+    ("", "out[base + j]")
+  }
+}
+
+///|
 /// Store a bounded number of logits per thread. Wider rows spill to
 /// the output. Compute each exponential only once.
 fn Step::softmax_shader(
@@ -99,14 +111,7 @@ fn Step::softmax_shader(
   let shape = plan.nodes[self.result].shape
   let width = if shape.is_empty() { 1 } else { shape[shape.length() - 1] }
   self.row_shader(plan, size / width, width, (params, threads) => {
-    let chunks = (width - 1) / threads + 1
-    let (storage, value) = if chunks <= 16 {
-      ("float values[\{chunks}];", "values[j / \{threads}u]")
-    } else {
-      // Each thread reads back exactly the values it wrote. Reuse the
-      // unpublished output for long rows without recomputing a fused map.
-      ("", "out[base + j]")
-    }
+    let (storage, value) = row_storage(width, threads)
     let (save, normalizer, answer) = if log {
       ("shifted", "log(total)", "\{value} - normalizer")
     } else {
@@ -133,7 +138,7 @@ fn Step::softmax_shader(
       $|float total = block_sum(acc, tid, lanes, partial);
       $|float normalizer = \{normalizer};
       $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
-      $|    out[base + j] = \{answer};
+      $|    out[base + j] = finish_at(\{answer}, base + j\{params});
       $|}
     source
   })
@@ -164,4 +169,95 @@ fn Step::merge_shader(self : Step, plan : Plan, rows : Int32) -> Shader {
     $|    if (tid == 0) out[row] = \{answer};
     $|}
   { source, groups: rows, threads, }
+}
+
+///|
+/// Shift by a nearby sample before the mean to retain small residuals on
+/// large offsets. A centered second moment avoids subtracting two nearly
+/// equal squares. Rescale only if the Float32 sum of squares overflows.
+fn Step::norm_shader(
+  self : Step,
+  plan : Plan,
+  size : Int32,
+  width : Int32,
+  eps : Double,
+  center : Bool,
+  backward~ : Bool = false,
+) -> Shader raise TensorError {
+  let epsilon = Float::from_double(eps).to_double()
+  guard epsilon > 0 && epsilon.is_finite() else {
+    raise DeviceError("normalization epsilon is outside Float32 range")
+  }
+  self.row_shader(plan, size / width, width, (params, threads) => {
+    let (storage, value) = row_storage(width, threads)
+    let anchor = if center { "load_at(base\{params})" } else { "0.0f" }
+    let mean = if center {
+      "block_sum(sum, tid, lanes, partial) / float(\{width}u)"
+    } else {
+      "0.0f"
+    }
+    let store = if backward {
+      let grad_mean = if center {
+        "block_sum(dsum, tid, lanes, partial) / float(\{width}u)"
+      } else {
+        "0.0f"
+      }
+      let adjoint =
+        $|float dsum = 0.0f, dot = 0.0f;
+        $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
+        $|    float dy = a1[base + j];
+        $|    float y = \{value} * inv;
+        $|    \{value} = y;
+        $|    dsum += dy;
+        $|    dot += dy * y;
+        $|}
+        $|float offset = \{grad_mean};
+        $|float proj = block_sum(dot, tid, lanes, partial) / float(\{width}u);
+        $|for (uint j = tid; j < \{width}u; j += \{threads}u)
+        $|    out[base + j] = (a1[base + j] - offset - \{value} * proj) * (inv / scale);
+      adjoint
+    } else {
+      let forward =
+        $|for (uint j = tid; j < \{width}u; j += \{threads}u)
+        $|    out[base + j] = finish_at(\{value} * inv, base + j\{params});
+      forward
+    }
+    let source =
+      $|uint base = row * \{width}u;
+      $|\{storage}
+      $|float anchor = \{anchor};
+      $|float sum = 0.0f;
+      $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
+      $|    float v = load_at(base + j\{params}) - anchor;
+      $|    \{value} = v;
+      $|    sum += v;
+      $|}
+      $|float mean = \{mean};
+      $|float acc = 0.0f;
+      $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
+      $|    float d = \{value} - mean;
+      $|    \{value} = d;
+      $|    acc += d * d;
+      $|}
+      $|float squares = block_sum(acc, tid, lanes, partial);
+      $|float eps = \{metal_literal(eps)};
+      $|float scale = 1.0f;
+      $|if (isinf(squares)) {
+      $|    float peak = 0.0f;
+      $|    for (uint j = tid; j < \{width}u; j += \{threads}u)
+      $|        peak = max(peak, abs(\{value}));
+      $|    scale = block_max(peak, tid, lanes, partial);
+      $|    eps = (eps / scale) / scale;
+      $|    acc = 0.0f;
+      $|    for (uint j = tid; j < \{width}u; j += \{threads}u) {
+      $|        float d = \{value} / scale;
+      $|        \{value} = d;
+      $|        acc += d * d;
+      $|    }
+      $|    squares = block_sum(acc, tid, lanes, partial);
+      $|}
+      $|float inv = precise::rsqrt(squares / float(\{width}u) + eps);
+      $|\{store}
+    source
+  })
 }

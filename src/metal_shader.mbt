@@ -95,13 +95,15 @@ fn Step::load_function(
     "inline float gelu_tanh(float x) { return tanh(gelu_scale * x * (1.0f + gelu_cubic * x * x)); }",
     "inline float gelu_slope(float x) { float t = gelu_tanh(x); if (abs(t) == 1.0f) return t > 0.0f ? 1.0f : 0.0f; return 0.5f * (1.0f + t + x * (1.0f - t * t) * gelu_scale * (1.0f + 3.0f * gelu_cubic * x * x)); }",
     "inline float logistic(float x) { float z = exp(-abs(x)); return (x >= 0.0f ? 1.0f : z) / (1.0f + z); }",
-    "inline float load_at(uint i\{formal}) {",
   ]
+  let loads = []
   for j, arg in self.args {
     let pos = metal_index(plan.nodes[arg].shape, domain, "i")
     names[arg] = "v\{j}"
-    lines.push("float v\{j} = a\{j}[\{pos}];")
+    loads.push("float v\{j} = a\{j}[\{pos}];")
   }
+  lines.push("inline float load_at(uint i\{formal}) {")
+  lines.append(loads)
   for j, id in self.body {
     let node = plan.nodes[id]
     let expr = match node.op {
@@ -117,13 +119,25 @@ fn Step::load_function(
         }
         "\{names[node.args[0]]} \{sign} \{names[node.args[1]]}"
       }
+      Normalize(_) | NormGrad(_) | Softmax(_) => {
+        lines.push("return \{names[target]};\n}")
+        lines.push("inline float finish_at(float value, uint i\{formal}) {")
+        lines.append(loads)
+        names[id] = "value"
+        continue
+      }
       _ => continue
     }
     let name = "v\{ndim + j}"
     lines.push("float \{name} = \{expr};")
     names[id] = name
   }
-  lines.push("return \{names[target]};\n}\n")
+  let last = if plan.nodes[self.root].op is Sum(_) {
+    target
+  } else {
+    self.result
+  }
+  lines.push("return \{names[last]};\n}\n")
   (lines.join("\n"), actuals)
 }
 

@@ -67,23 +67,34 @@ fn[T : Real] normalize_grad(
 }
 
 ///|
-fn Tensor::normalize_suffix(
-  self : Tensor,
+fn normalized_width(
+  shape : Array[Int32],
   normalized_shape : ArrayView[Int32],
   eps : Double,
-  center : Bool,
-) -> Tensor raise TensorError {
+) -> Int32 raise TensorError {
   guard eps > 0 && eps.is_finite() else {
     raise InvalidArgument("epsilon must be finite and positive")
   }
   let rank = normalized_shape.length()
-  let shape = self.layout.shape
-  let start = self.rank() - rank
+  let start = shape.length() - rank
   guard rank > 0 && start >= 0 && shape[start:] == normalized_shape else {
     raise ShapeError("normalized dimensions must match a nonempty shape suffix")
   }
   let width = product(normalized_shape)
   guard width > 0 else { raise ShapeError("cannot normalize an empty row") }
+  width
+}
+
+///|
+fn Tensor::normalize_suffix(
+  self : Tensor,
+  normalized_shape : ArrayView[Int32],
+  eps : Double,
+  center : Bool,
+  adjoint? : Tensor,
+) -> Tensor raise TensorError {
+  let shape = self.layout.shape
+  let width = normalized_width(shape, normalized_shape, eps)
   let rows = self.numel() / width
   let x = self.contiguous()
   let offset = x.layout.offset
@@ -101,7 +112,9 @@ fn Tensor::normalize_suffix(
       (Doubles(out), inverse)
     }
   }
-  dense(buf, shape).with_parent(self, g => {
+  // The symbolic reverse pass requests this pullback directly. Recomputing
+  // the same statistics avoids rounding a row mean through a Float32 tensor.
+  fn pullback(g : Tensor) -> Tensor raise TensorError {
     let grad = g.contiguous()
     let offset = grad.layout.offset
     let result = match (buf, grad.buf) {
@@ -112,7 +125,11 @@ fn Tensor::normalize_suffix(
       _ => raise DTypeError("normalization gradient dtype mismatch")
     }
     dense(result, shape)
-  })
+  }
+  match adjoint {
+    Some(g) => pullback(g)
+    None => dense(buf, shape).with_parent(self, pullback)
+  }
 }
 
 ///|

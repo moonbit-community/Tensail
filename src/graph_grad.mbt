@@ -129,6 +129,14 @@ fn Expr::pullback(
       }
       d.reshape(r.keep).broadcast_to(shape)
     }
+    Normalize(suffix~, eps~, center~) =>
+      self.graph.record(
+        NormGrad(suffix~, eps~, center~),
+        [x.id, g.id],
+        x.dims(),
+      )
+    NormGrad(_) =>
+      raise GradientError("only first-order gradients are supported")
     Softmax(log~) =>
       if self.dims().is_empty() {
         g.sub(g)

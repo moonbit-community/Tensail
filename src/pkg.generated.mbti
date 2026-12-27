@@ -93,6 +93,7 @@ pub fn Expr::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Expr::div(Self, Self) -> Self raise TensorError
 pub fn Expr::exp(Self) -> Self
 pub fn Expr::gelu(Self) -> Self
+pub fn Expr::layer_norm(Self, ArrayView[Int32], eps? : Double) -> Self raise TensorError
 pub fn Expr::linear(Self, Self, bias? : Self) -> Self raise TensorError
 pub fn Expr::log(Self) -> Self
 pub fn Expr::log_softmax(Self) -> Self
@@ -101,6 +102,7 @@ pub fn Expr::mean(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorErro
 pub fn Expr::mul(Self, Self) -> Self raise TensorError
 pub fn Expr::relu(Self) -> Self
 pub fn Expr::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Expr::rms_norm(Self, ArrayView[Int32], eps? : Double) -> Self raise TensorError
 pub fn Expr::scale(Self, Double) -> Self
 pub fn Expr::shape(Self) -> Array[Int32]
 pub fn Expr::shift(Self, Double) -> Self

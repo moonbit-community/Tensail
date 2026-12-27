@@ -92,3 +92,22 @@ test "global mean square" (b : @bench.T) {
   let loss = try! g.input(x.shape()).square().mean()
   measure_graph(b, "mean square", try! g.compile([loss]), [x])
 }
+
+///|
+#cfg(target="native")
+test "residual layer normalization with affine weights" (b : @bench.T) {
+  let x = bench_input(1024, 1024)
+  let r = x.scale(0.5)
+  let w = try! x.select(0, 0)
+  let bias = try! x.select(0, 1)
+  b.bench(name="norm eager", () => {
+    b.keep(try! x.add(r).layer_norm([1024]).mul(w).add(bias))
+  })
+  let g = @tensail.Graph()
+  let a = try! g.input(x.shape())
+  let residual = try! g.input(r.shape())
+  let scale = try! g.input(w.shape())
+  let v = try! g.input(bias.shape())
+  let y = try! a.add(residual).layer_norm([1024]).mul(scale).add(v)
+  measure_graph(b, "norm", try! g.compile([y]), [x, r, w, bias])
+}

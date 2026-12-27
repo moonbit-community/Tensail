@@ -155,3 +155,73 @@ test "a full regression update replays with resident parameters and no intermedi
     assert_close(v.download(), host[i].to_array())
   }
 }
+
+///|
+test "residual normalization fuses both sides of the row and differentiates the suffix" {
+  for center in [true, false] {
+    let graph = @tensail.Graph()
+    let x = graph.input([2, 3, 7])
+    let residual = graph.input([2, 3, 7])
+    let scale = graph.input([3, 7])
+    let bias = graph.input([7])
+    let sum = x.add(residual)
+    let y = if center { sum.layer_norm([3, 7]) } else { sum.rms_norm([3, 7]) }
+    let out = y.mul(scale).add(bias)
+    let p = graph.compile([out])
+    assert_eq(p.metal_summary().steps, 1)
+    assert_eq(p.metal_summary().scratch_bytes, 0L)
+    assert_eq(p.metal_summary(fuse=false).steps, 4)
+    assert_eq(graph.compile([out, y]).metal_summary().steps, 2)
+    if @tensail.metal_metrics() is Some(_) {
+      compare_metal(
+        p,
+        p
+        .input_shapes()
+        .map(s => @tensail.generate(s, i => (i % 7 - 2).to_double() * 0.25)),
+      )
+    }
+    check_graph_gradients(graph, [x, residual, scale, bias], out)
+  }
+}
+
+///|
+test "normalization backward retains low variance on large offsets" {
+  let g = @tensail.Graph()
+  let x = g.input([3, 7])
+  let seed = g.input([3, 7])
+  let layer = x.layer_norm([7])
+  let rms = x.rms_norm([7])
+  let p = g.compile([
+    g.gradients(layer, [x], seed~)[0],
+    g.gradients(rms, [x], seed~)[0],
+  ])
+  let a = @tensail.generate([3, 7], i => {
+    let v = (i % 11 - 4).to_double()
+    match i / 7 {
+      0 => 1.0e6 + v * 0.125
+      1 => 1.0e6 + v * 0.25
+      _ => v * 1.0e20
+    }
+  })
+  let s = @tensail.generate([3, 7], i => (i % 9 - 5).to_double() * 0.25)
+  let tracked = a.cast(F64).track()
+  let expected = [
+    tracked.layer_norm([7]).backward(seed=s.cast(F64)).get(tracked),
+    tracked.rms_norm([7]).backward(seed=s.cast(F64)).get(tracked),
+  ]
+  fn verify(values : Array[@tensail.Tensor]) -> Unit raise {
+    for i, value in values {
+      assert_close(value, expected[i].to_array(), atol=2.0e-6)
+      // A zero gradient would also pass a fixed absolute tolerance here.
+      assert_close(
+        value.select(0, 2).scale(1.0e20),
+        expected[i].select(0, 2).scale(1.0e20).to_array(),
+        atol=2.0e-6,
+      )
+    }
+  }
+  verify(p.run([a, s]))
+  if @tensail.metal_metrics() is Some(_) {
+    verify(p.metal().run([a.to_metal(), s.to_metal()]).map(t => t.download()))
+  }
+}

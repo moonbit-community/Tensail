@@ -131,6 +131,10 @@ fn Instruction::eval(
       let x = arg(0)
       x.reduce_sum(selected_axes(x.rank(), axis), keepdim, mean)
     }
+    NormGrad(suffix~, eps~, center~) =>
+      arg(0).normalize_suffix(suffix, eps, center, adjoint=arg(1))
+    Normalize(suffix~, eps~, center~) =>
+      arg(0).normalize_suffix(suffix, eps, center)
     Softmax(log~) => if log { arg(0).log_softmax() } else { arg(0).softmax() }
   }
 }
