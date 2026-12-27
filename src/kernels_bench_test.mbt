@@ -78,3 +78,15 @@ test "dense linear algebra" (b : @bench.T) {
   b.bench(name="f64 solve 128x128 8 rhs", () => b.keep(try! a.solve(rhs)))
   b.bench(name="f64 Cholesky 128x128", () => b.keep(try! a.cholesky()))
 }
+
+///|
+test "smooth activations" (b : @bench.T) {
+  let x = bench_input(256, 256)
+  let tracked = x.track()
+  b.bench(name="sigmoid 65536", () => b.keep(x.sigmoid()))
+  b.bench(name="silu 65536", () => b.keep(x.silu()))
+  b.bench(name="gelu 65536", () => b.keep(x.gelu()))
+  b.bench(name="gelu + backward 65536", () => {
+    b.keep(try! tracked.gelu().backward(seed=x))
+  })
+}

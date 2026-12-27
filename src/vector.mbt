@@ -3,7 +3,10 @@
 type VectorFn = (Tensor) -> Tensor
 
 ///|
-let vec_exp : VectorFn = vector_kernel(b"vvexpf\x00", b"vvexp\x00", @math.exp)
+let exp_symbols : (Bytes, Bytes) = (b"vvexpf\x00", b"vvexp\x00")
+
+///|
+let vec_exp : VectorFn = vector_kernel(exp_symbols.0, exp_symbols.1, @math.exp)
 
 ///|
 let vec_expm1 : VectorFn = vector_kernel(
@@ -25,6 +28,11 @@ let vec_sin : VectorFn = vector_kernel(b"vvsinf\x00", b"vvsin\x00", @math.sin)
 let vec_cos : VectorFn = vector_kernel(b"vvcosf\x00", b"vvcos\x00", @math.cos)
 
 ///|
+let tanh_symbols : (Bytes, Bytes) = (b"vvtanhf\x00", b"vvtanh\x00")
+
+///|
 let vec_tanh : VectorFn = vector_kernel(
-  b"vvtanhf\x00", b"vvtanh\x00", @math.tanh,
+  tanh_symbols.0,
+  tanh_symbols.1,
+  @math.tanh,
 )

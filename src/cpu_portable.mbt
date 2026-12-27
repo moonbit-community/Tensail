@@ -74,3 +74,12 @@ fn raw_doubles(length : Int32) -> FixedArray[Double] {
 
 ///|
 let metal_driver : MetalDriver? = None
+
+///|
+fn tiled_vector(
+  _symbols : (Bytes, Bytes),
+  _op : Smooth,
+  fallback : VectorFn,
+) -> VectorFn {
+  fallback
+}

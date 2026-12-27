@@ -167,3 +167,75 @@ extern "c" fn raw_floats(length : Int32) -> FixedArray[Float] = "moonbit_make_fl
 
 ///|
 extern "c" fn raw_doubles(length : Int32) -> FixedArray[Double] = "moonbit_make_double_array_raw"
+
+///|
+/// Use a bounded vector workspace. The output is private until every tile
+/// has been postprocessed. The vForce source and destination never overlap.
+#inline
+fn[T : Real] transform_tiles(
+  data : FixedArray[T],
+  start : Int32,
+  n : Int32,
+  op : Smooth,
+  transform : (FixedArray[T], FixedArray[T], Int32, Int32) -> Bool,
+) -> FixedArray[T]? {
+  let size = n.min(2048)
+  let is_gelu = op.gaussian()
+  let out = T::unsafe_output(n)
+  let scratch = T::unsafe_output(size)
+  let src = data.mut_view()
+  let work = scratch.mut_view()
+  let dst = out.mut_view()
+  for base = 0; base < n; base = base + (n - base).min(size) {
+    let count = (n - base).min(size)
+    for j in 0..<count {
+      let x = src.unsafe_get(start + base + j).widen()
+      dst.unsafe_set(
+        base + j,
+        T::narrow(if is_gelu { gelu_arg(x) } else { -x.abs() }),
+      )
+    }
+    guard transform(out, scratch, base, count) else { return None }
+    for j in 0..<count {
+      let x = src.unsafe_get(start + base + j).widen()
+      let y = work.unsafe_get(j).widen()
+      dst.unsafe_set(base + j, T::narrow(op.finish(x, y)))
+    }
+  }
+  Some(out)
+}
+
+///|
+#inline
+fn tiled_vector(
+  symbols : (Bytes, Bytes),
+  op : Smooth,
+  fallback : VectorFn,
+) -> VectorFn {
+  if blas_backend != Accelerate {
+    return fallback
+  }
+  let single = vector_symbol(symbols.0)
+  let double = vector_symbol(symbols.1)
+  x => {
+    let n = x.numel()
+    if !x.is_contiguous() || n < 64 {
+      return fallback(x)
+    }
+    let start = x.layout.offset
+    let result = match x.buf {
+      Singles(values) =>
+        transform_tiles(values, start, n, op, (a, b, i, k) => {
+          vector_f32(single, a, b, i, k)
+        }).map(v => Singles(v))
+      Doubles(values) =>
+        transform_tiles(values, start, n, op, (a, b, i, k) => {
+          vector_f64(double, a, b, i, k)
+        }).map(v => Doubles(v))
+    }
+    match result {
+      None => fallback(x)
+      Some(data) => dense(data, x.layout.shape)
+    }
+  }
+}

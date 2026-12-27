@@ -98,7 +98,7 @@ fn Pointwise::eval(self : Pointwise, x : Tensor) -> Tensor {
     Sigmoid => x.sigmoid()
     Silu => x.silu()
     Gelu => x.gelu()
-    GeluSlope => x.map_raw(gelu_slope)
+    GeluSlope => vec_gelu_slope(x)
     Positive => x.map_raw(v => if v > 0.0 { 1.0 } else { 0.0 })
     Exp => x.exp()
     Log => x.log()

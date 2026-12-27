@@ -88,3 +88,48 @@ test "activation pullbacks work with strided and broadcast adjoints" {
     )
   }
 }
+
+///|
+test "tiled smooth activations and adjoints agree with strided evaluations" {
+  let activations : Array[(@tensail.Tensor) -> @tensail.Tensor] = [
+    x => x.sigmoid(),
+    x => x.silu(),
+    x => x.gelu(),
+  ]
+  for dtype in [@tensail.F32, F64] {
+    let tolerance = if dtype == F32 { 2.0e-6 } else { 1.0e-12 }
+    for n in [63, 64, 2048, 4101] {
+      let base = @tensail.generate(
+        [n + 5],
+        i => {
+          match i % 139 {
+            0 => -1000.0
+            1 => 1000.0
+            _ => (i % 139 - 70).to_double() * 0.125
+          }
+        },
+        dtype~,
+      )
+      let x = base.narrow(0, 3, n).track()
+      let flipped = x.flip(0).detach().track()
+      let seed = @tensail.generate(
+        [n],
+        i => (i % 7 - 3).to_double() * 0.25,
+        dtype~,
+      )
+      for activation in activations {
+        let y = activation(x)
+        let z = activation(flipped)
+        assert_close(y, z.flip(0).to_array(), atol=tolerance, rtol=tolerance)
+        let expected = z.backward(seed=seed.flip(0)).get(flipped).flip(0)
+        let actual = y.backward(seed~).get(x)
+        assert_close(
+          actual,
+          expected.to_array(),
+          atol=tolerance,
+          rtol=tolerance,
+        )
+      }
+    }
+  }
+}

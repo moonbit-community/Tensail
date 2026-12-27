@@ -26,7 +26,11 @@ pub fn Tensor::tanh(self : Tensor) -> Tensor {
 
 ///|
 fn logistic(x : Double) -> Double {
-  let z = @math.exp(-x.abs())
+  finish_sigmoid(x, @math.exp(-x.abs()))
+}
+
+///|
+fn finish_sigmoid(x : Double, z : Double) -> Double {
   if x >= 0.0 {
     1.0 / (1.0 + z)
   } else {
@@ -35,9 +39,52 @@ fn logistic(x : Double) -> Double {
 }
 
 ///|
+priv enum Smooth {
+  Sigmoid
+  Silu
+  SiluSlope
+  Gelu
+  GeluSlope
+}
+
+///|
+fn Smooth::gaussian(self : Smooth) -> Bool {
+  self is Gelu || self is GeluSlope
+}
+
+///|
+fn Smooth::finish(self : Smooth, x : Double, z : Double) -> Double {
+  match self {
+    Sigmoid => finish_sigmoid(x, z)
+    Silu => x * finish_sigmoid(x, z)
+    SiluSlope => silu_slope(x, finish_sigmoid(x, z))
+    Gelu => 0.5 * x * (1.0 + z)
+    GeluSlope => gelu_slope(x, z)
+  }
+}
+
+///|
+fn Smooth::kernel(self : Smooth) -> VectorFn {
+  let is_gelu = self.gaussian()
+  tiled_vector(if is_gelu { tanh_symbols } else { exp_symbols }, self, x => {
+    x.map_raw(v => {
+      let z = if is_gelu {
+        @math.tanh(gelu_arg(v))
+      } else {
+        @math.exp(-v.abs())
+      }
+      self.finish(v, z)
+    })
+  })
+}
+
+///|
+let vec_sigmoid : VectorFn = Smooth::Sigmoid.kernel()
+
+///|
 /// Logistic sigmoid without exponentiating a large positive magnitude.
 pub fn Tensor::sigmoid(self : Tensor) -> Tensor {
-  let out = self.map_raw(logistic)
+  let out = vec_sigmoid(self)
   out.with_parent(self, g => out.activation_grad(g, Logistic))
 }
 
@@ -59,12 +106,21 @@ pub fn Tensor::log_sigmoid(self : Tensor) -> Tensor {
 }
 
 ///|
+let vec_silu : VectorFn = Smooth::Silu.kernel()
+
+///|
+fn silu_slope(x : Double, s : Double) -> Double {
+  s * (1.0 + x * (1.0 - s))
+}
+
+///|
+let vec_silu_slope : VectorFn = Smooth::SiluSlope.kernel()
+
+///|
 /// Sigmoid linear unit, also called Swish.
 pub fn Tensor::silu(self : Tensor) -> Tensor {
-  self.map_with_grad(x => x * logistic(x), derivative=x => {
-    let s = logistic(x)
-    s * (1.0 + x * (1.0 - s))
-  })
+  let x = self.detach()
+  vec_silu(self).with_parent(self, g => g.mul(vec_silu_slope(x)))
 }
 
 ///|
@@ -75,13 +131,12 @@ const GELU_SCALE : Double = 0.7978845608028654
 const GELU_CUBIC : Double = 0.044715
 
 ///|
-fn gelu_tanh(x : Double) -> Double {
-  @math.tanh(GELU_SCALE * x * (1.0 + GELU_CUBIC * x * x))
+fn gelu_arg(x : Double) -> Double {
+  GELU_SCALE * x * (1.0 + GELU_CUBIC * x * x)
 }
 
 ///|
-fn gelu_slope(x : Double) -> Double {
-  let t = gelu_tanh(x)
+fn gelu_slope(x : Double, t : Double) -> Double {
   if t == 1.0 {
     return 1.0
   }
@@ -93,9 +148,16 @@ fn gelu_slope(x : Double) -> Double {
 }
 
 ///|
+let vec_gelu : VectorFn = Smooth::Gelu.kernel()
+
+///|
+let vec_gelu_slope : VectorFn = Smooth::GeluSlope.kernel()
+
+///|
 /// Gaussian error linear unit with the tanh approximation.
 pub fn Tensor::gelu(self : Tensor) -> Tensor {
-  self.map_with_grad(x => 0.5 * x * (1.0 + gelu_tanh(x)), derivative=gelu_slope)
+  let x = self.detach()
+  vec_gelu(self).with_parent(self, g => g.mul(vec_gelu_slope(x)))
 }
 
 ///|
