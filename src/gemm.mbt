@@ -156,26 +156,67 @@ fn Matrix::start(self : Matrix, index : Int32) -> Int32 {
 }
 
 ///|
+priv struct GemmShape {
+  m : Int32
+  n : Int32
+  k : Int32
+  ta : Bool
+  tb : Bool
+  batch : Array[Int32]
+  output : Array[Int32]
+}
+
+///|
+/// A vector is a single row on the left, a single column on the right.
+/// The promoted axes are absent from the public result.
+fn gemm_shape(
+  a : Array[Int32],
+  b : Array[Int32],
+  ta : Bool,
+  tb : Bool,
+) -> GemmShape raise TensorError {
+  let x = a.length() - 2
+  let y = b.length() - 2
+  guard x >= -1 && y >= -1 else {
+    raise ShapeError("matmul requires vectors or matrices")
+  }
+  guard (x >= 0 || !ta) && (y >= 0 || !tb) else {
+    raise ShapeError("cannot transpose a vector operand")
+  }
+  let m = if x < 0 { 1 } else if ta { a[x + 1] } else { a[x] }
+  let k = if ta { a[x] } else { a[x + 1] }
+  let inner = if tb || y < 0 { b[y + 1] } else { b[y] }
+  let n = if y < 0 { 1 } else if tb { b[y] } else { b[y + 1] }
+  guard k == inner else {
+    raise ShapeError("matmul inner dimensions differ, \{k} and \{inner}")
+  }
+  let batch = if x <= 0 && y <= 0 {
+    []
+  } else {
+    broadcast_shape(a[:x.max(0)], b[:y.max(0)])
+  }
+  let output = batch.copy()
+  if x >= 0 {
+    output.push(m)
+  }
+  if y >= 0 {
+    output.push(n)
+  }
+  ignore(checked_numel(output))
+  { m, n, k, ta, tb, batch, output, }
+}
+
+///|
 /// Both arguments have at least two axes and matching dtypes. New result
 /// buffers are always disjoint from the inputs and never overlap across batches.
 fn matrix_product(x : Tensor, y : Tensor) -> Tensor raise TensorError {
-  let xs = x.layout.shape
-  let ys = y.layout.shape
-  let xr = x.rank() - 2
-  let yr = y.rank() - 2
-  let m = xs[xr]
-  let k = xs[xr + 1]
-  let n = ys[yr + 1]
-  guard k == ys[yr] else {
-    raise ShapeError("matmul inner dimensions differ, \{k} and \{ys[yr]}")
-  }
-  let batch = if xr == 0 && yr == 0 {
-    []
-  } else {
-    broadcast_shape(xs[:xr], ys[:yr])
-  }
-  let shape = batch + [m, n]
-  let len = checked_numel(shape)
+  let { m, n, k, batch, output: shape, .. } = gemm_shape(
+    x.layout.shape,
+    y.layout.shape,
+    false,
+    false,
+  )
+  let len = product(shape)
   if len == 0 || k == 0 {
     return zeros(shape, dtype=x.dtype())
   }

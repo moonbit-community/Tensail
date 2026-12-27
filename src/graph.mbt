@@ -1,0 +1,282 @@
+///|
+/// An append-only builder for fixed-shape tensor programs. Edges are indices
+/// into the builder, so recording has no ownership cycles or implicit tape.
+struct Graph {
+  nodes : Array[Instruction]
+  inputs : Array[Int32]
+}
+
+///|
+/// A symbolic value. It never refers to user data or an autograd node.
+struct Expr {
+  graph : Graph
+  id : Int32
+}
+
+///|
+priv struct Instruction {
+  op : Operation
+  args : Array[Int32]
+  shape : Array[Int32]
+}
+
+///|
+priv enum Operation {
+  Input
+  Map(Pointwise)
+  Zip(Binary)
+  Matmul(GemmShape)
+  Sum(axis~ : Int32?, keepdim~ : Bool, mean~ : Bool)
+  Softmax(log~ : Bool)
+}
+
+///|
+priv enum Pointwise {
+  MultiplyBy(Double)
+  AddScalar(Double)
+  Square
+  Relu
+  Tanh
+  Sigmoid
+  Silu
+  Gelu
+  Exp
+  Log
+  Sqrt
+}
+
+///|
+/// Start an independent graph. A graph can be extended after compilation.
+pub fn Graph::Graph() -> Graph {
+  { nodes: [], inputs: [], }
+}
+
+///|
+fn Graph::record(
+  self : Graph,
+  op : Operation,
+  args : Array[Int32],
+  shape : Array[Int32],
+) -> Expr {
+  let id = self.nodes.length()
+  self.nodes.push({ op, args, shape, })
+  { graph: self, id, }
+}
+
+///|
+/// Declare a positional input. The caller may reuse or change the shape array.
+pub fn Graph::input(
+  self : Graph,
+  shape : ArrayView[Int32],
+) -> Expr raise TensorError {
+  ignore(checked_numel(shape))
+  self.inputs.push(self.nodes.length())
+  self.record(Input, [], shape.to_owned())
+}
+
+///|
+fn Expr::dims(self : Expr) -> Array[Int32] {
+  self.graph.nodes[self.id].shape
+}
+
+///|
+/// Inferred dimensions, available before running or allocating tensor data.
+pub fn Expr::shape(self : Expr) -> Array[Int32] {
+  self.dims().copy()
+}
+
+///|
+fn Graph::check_owner(self : Graph, expr : Expr) -> Unit raise TensorError {
+  guard physical_equal(self, expr.graph) else {
+    raise InvalidArgument("expression belongs to another graph")
+  }
+}
+
+///|
+fn Expr::zip(self : Expr, rhs : Expr, op : Binary) -> Expr raise TensorError {
+  self.graph.check_owner(rhs)
+  let shape = broadcast_shape(self.dims(), rhs.dims())
+  self.graph.record(Zip(op), [self.id, rhs.id], shape)
+}
+
+///|
+/// Elementwise addition with right-aligned broadcasting.
+pub fn Expr::add(self : Expr, rhs : Expr) -> Expr raise TensorError {
+  self.zip(rhs, Plus)
+}
+
+///|
+/// Elementwise subtraction with right-aligned broadcasting.
+pub fn Expr::sub(self : Expr, rhs : Expr) -> Expr raise TensorError {
+  self.zip(rhs, Minus)
+}
+
+///|
+/// Elementwise multiplication with right-aligned broadcasting.
+pub fn Expr::mul(self : Expr, rhs : Expr) -> Expr raise TensorError {
+  self.zip(rhs, Times)
+}
+
+///|
+/// Elementwise division with right-aligned broadcasting.
+pub fn Expr::div(self : Expr, rhs : Expr) -> Expr raise TensorError {
+  self.zip(rhs, Divide)
+}
+
+///|
+fn Expr::pointwise(self : Expr, op : Pointwise) -> Expr {
+  self.graph.record(Map(op), [self.id], self.dims())
+}
+
+///|
+/// Multiply every element by a scalar.
+pub fn Expr::scale(self : Expr, factor : Double) -> Expr {
+  self.pointwise(MultiplyBy(factor))
+}
+
+///|
+/// Add a scalar to every element.
+pub fn Expr::shift(self : Expr, delta : Double) -> Expr {
+  self.pointwise(AddScalar(delta))
+}
+
+///|
+/// Elementwise square.
+pub fn Expr::square(self : Expr) -> Expr {
+  self.pointwise(Square)
+}
+
+///|
+/// Rectified linear unit.
+pub fn Expr::relu(self : Expr) -> Expr {
+  self.pointwise(Relu)
+}
+
+///|
+/// Hyperbolic tangent.
+pub fn Expr::tanh(self : Expr) -> Expr {
+  self.pointwise(Tanh)
+}
+
+///|
+/// Logistic sigmoid.
+pub fn Expr::sigmoid(self : Expr) -> Expr {
+  self.pointwise(Sigmoid)
+}
+
+///|
+/// Sigmoid linear unit.
+pub fn Expr::silu(self : Expr) -> Expr {
+  self.pointwise(Silu)
+}
+
+///|
+/// GELU with the same tanh approximation as Tensor::gelu.
+pub fn Expr::gelu(self : Expr) -> Expr {
+  self.pointwise(Gelu)
+}
+
+///|
+/// Natural exponential.
+pub fn Expr::exp(self : Expr) -> Expr {
+  self.pointwise(Exp)
+}
+
+///|
+/// Natural logarithm.
+pub fn Expr::log(self : Expr) -> Expr {
+  self.pointwise(Log)
+}
+
+///|
+/// Square root.
+pub fn Expr::sqrt(self : Expr) -> Expr {
+  self.pointwise(Sqrt)
+}
+
+///|
+/// Matrix multiplication with optional transposition of the final two axes.
+/// Leading axes broadcast. Vectors follow Tensor::matmul promotion rules.
+pub fn Expr::matmul(
+  self : Expr,
+  rhs : Expr,
+  transpose_a~ : Bool = false,
+  transpose_b~ : Bool = false,
+) -> Expr raise TensorError {
+  self.graph.check_owner(rhs)
+  let dims = gemm_shape(self.dims(), rhs.dims(), transpose_a, transpose_b)
+  self.graph.record(Matmul(dims), [self.id, rhs.id], dims.output)
+}
+
+///|
+/// Affine projection with weight shape [out, in] and optional bias [out].
+pub fn Expr::linear(
+  self : Expr,
+  weight : Expr,
+  bias? : Expr,
+) -> Expr raise TensorError {
+  let w = weight.dims()
+  guard !self.dims().is_empty() && w.length() == 2 else {
+    raise ShapeError("linear expects [..., in] and [out, in]")
+  }
+  if bias is Some(b) {
+    self.graph.check_owner(b)
+    guard b.dims() == [w[0]] else {
+      raise ShapeError("linear bias must have shape [\{w[0]}]")
+    }
+  }
+  let y = self.matmul(weight, transpose_b=true)
+  match bias {
+    None => y
+    Some(b) => y.add(b)
+  }
+}
+
+///|
+fn Expr::reduce(
+  self : Expr,
+  axis : Int32?,
+  keepdim : Bool,
+  mean : Bool,
+) -> Expr raise TensorError {
+  let layout = Layout::dense(self.dims())
+  let axes = selected_axes(self.dims().length(), axis)
+  if axes.is_empty() {
+    return self
+  }
+  let r = reduction(layout, axes)
+  let shape = if keepdim { r.keep } else { r.outer.shape }
+  self.graph.record(Sum(axis~, keepdim~, mean~), [self.id], shape)
+}
+
+///|
+/// Sum over one axis or all elements.
+pub fn Expr::sum(
+  self : Expr,
+  axis? : Int32,
+  keepdim~ : Bool = false,
+) -> Expr raise TensorError {
+  self.reduce(axis, keepdim, false)
+}
+
+///|
+/// Arithmetic mean over one axis or all elements.
+pub fn Expr::mean(
+  self : Expr,
+  axis? : Int32,
+  keepdim~ : Bool = false,
+) -> Expr raise TensorError {
+  self.reduce(axis, keepdim, true)
+}
+
+///|
+/// Stable softmax along the last axis.
+pub fn Expr::softmax(self : Expr) -> Expr {
+  self.graph.record(Softmax(log=false), [self.id], self.dims())
+}
+
+///|
+/// Stable log-softmax along the last axis.
+pub fn Expr::log_softmax(self : Expr) -> Expr {
+  self.graph.record(Softmax(log=true), [self.id], self.dims())
+}

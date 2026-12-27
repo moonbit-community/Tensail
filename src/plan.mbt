@@ -1,0 +1,159 @@
+///|
+/// Immutable snapshot of a graph. The first input_count nodes are the
+/// positional arguments. Every remaining node contributes to an output.
+struct Plan {
+  nodes : Array[Instruction]
+  input_count : Int32
+  outputs : Array[Int32]
+  uses : Array[Int32]
+}
+
+///|
+/// Compile a reusable plan. All declared inputs retain their positions.
+/// Returning the same output twice shares its storage.
+pub fn Graph::compile(
+  self : Graph,
+  outputs : ArrayView[Expr],
+) -> Plan raise TensorError {
+  guard !outputs.is_empty() else {
+    raise InvalidArgument("a plan needs at least one output")
+  }
+  let uses = Array::make(self.nodes.length(), 0)
+  for expr in outputs {
+    self.check_owner(expr)
+    uses[expr.id] += 1
+  }
+  // Appending an operation only references earlier values. A reverse scan
+  // finds exactly the reachable instructions, even for deeply nested graphs.
+  for i = uses.length() - 1; i >= 0; i = i - 1 {
+    if uses[i] > 0 {
+      for arg in self.nodes[i].args {
+        uses[arg] += 1
+      }
+    }
+  }
+  let ids = Array::make(uses.length(), -1)
+  let nodes = []
+  let counts = []
+  for i in self.inputs {
+    ids[i] = nodes.length()
+    nodes.push(self.nodes[i])
+    counts.push(uses[i])
+  }
+  for i, node in self.nodes {
+    if uses[i] > 0 && !(node.op is Input) {
+      ids[i] = nodes.length()
+      nodes.push({ ..node, args: node.args.map(arg => ids[arg]), })
+      counts.push(uses[i])
+    }
+  }
+  {
+    nodes,
+    input_count: self.inputs.length(),
+    uses: counts,
+    outputs: Array::makei(outputs.length(), i => ids[outputs[i].id]),
+  }
+}
+
+///|
+/// Shapes in input declaration order.
+pub fn Plan::input_shapes(self : Plan) -> Array[Array[Int32]] {
+  Array::makei(self.input_count, i => self.nodes[i].shape.copy())
+}
+
+///|
+/// Shapes in output request order.
+pub fn Plan::output_shapes(self : Plan) -> Array[Array[Int32]] {
+  self.outputs.map(i => self.nodes[i].shape.copy())
+}
+
+///|
+fn Plan::check_count(self : Plan, count : Int32) -> Unit raise TensorError {
+  guard count == self.input_count else {
+    raise InvalidArgument(
+      "plan expects \{self.input_count} inputs, got \{count}",
+    )
+  }
+}
+
+///|
+fn Plan::check_input(
+  self : Plan,
+  i : Int32,
+  shape : Array[Int32],
+) -> Unit raise TensorError {
+  guard self.nodes[i].shape == shape else {
+    raise ShapeError("shape mismatch for input \{i}")
+  }
+}
+
+///|
+fn Pointwise::eval(self : Pointwise, x : Tensor) -> Tensor {
+  match self {
+    MultiplyBy(value) => x.scale(value)
+    AddScalar(value) => x.shift(value)
+    Square => x.square()
+    Relu => x.relu()
+    Tanh => x.tanh()
+    Sigmoid => x.sigmoid()
+    Silu => x.silu()
+    Gelu => x.gelu()
+    Exp => x.exp()
+    Log => x.log()
+    Sqrt => x.sqrt()
+  }
+}
+
+///|
+fn Instruction::eval(
+  self : Instruction,
+  values : Array[Tensor?],
+) -> Tensor raise TensorError {
+  fn arg(i : Int32) -> Tensor {
+    values[self.args[i]].unwrap()
+  }
+  match self.op {
+    Input => abort("input in plan body")
+    Map(op) => op.eval(arg(0))
+    Zip(op) => arg(0).binary(arg(1), op)
+    Matmul(dims) => {
+      let a = if dims.ta { arg(0).t() } else { arg(0) }
+      let b = if dims.tb { arg(1).t() } else { arg(1) }
+      a.matmul(b)
+    }
+    Sum(axis~, keepdim~, mean~) => {
+      let x = arg(0)
+      x.reduce_sum(selected_axes(x.rank(), axis), keepdim, mean)
+    }
+    Softmax(log~) => if log { arg(0).log_softmax() } else { arg(0).softmax() }
+  }
+}
+
+///|
+/// Run with the ordinary tensor kernels, retaining eager gradient edges.
+/// Release each intermediate once its last consumer has run. Saved tensors
+/// for backward and user-visible outputs keep their own references.
+pub fn Plan::run(
+  self : Plan,
+  inputs : ArrayView[Tensor],
+) -> Array[Tensor] raise TensorError {
+  self.check_count(inputs.length())
+  let values = Array::make(self.nodes.length(), None)
+  for i, x in inputs {
+    self.check_input(i, x.layout.shape)
+    check_dtype(inputs[0], x)
+    values[i] = Some(x)
+  }
+  let remaining = self.uses.copy()
+  for i in self.input_count..<self.nodes.length() {
+    let node = self.nodes[i]
+    values[i] = Some(node.eval(values))
+    for arg in node.args {
+      remaining[arg] -= 1
+      if remaining[arg] == 0 {
+        values[arg] = None
+      }
+    }
+  }
+  self.outputs.map(i => values[i].unwrap())
+}
