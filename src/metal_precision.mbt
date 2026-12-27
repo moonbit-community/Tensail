@@ -1,6 +1,6 @@
 ///|
-/// MPS consumes IEEE half inputs. Bfloat16 uses raw words so the fallback
-/// kernels also work without a native bfloat shader type.
+/// Keep BF16 as raw words so the tiled kernel also works without native
+/// bfloat support in the Metal shading language.
 fn Half::pack_shader(self : Half, size : Int32) -> Shader {
   let (storage, convert) = match self {
     Binary16 => ("half", "out[i] = half(x[i]);")

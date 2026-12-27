@@ -222,3 +222,15 @@ test "rejected autocast inputs cannot displace a valid dynamic plan" {
   assert_eq(plan.stats(), before)
   assert_true(physical_equal(cached, plan.prepare([a])))
 }
+
+///|
+test "odd-width products keep partial sums and outputs at Float32 precision" {
+  let rng = @tensail.generator(50701227UL)
+  let x = @tensail.randn([11, 13], rng~)
+  let w = @tensail.randn([7, 13], rng~)
+  let p = @tensail.capture([x, w], xs => [xs[0].linear(xs[1])])
+  for dtype in [@tensail.F16, BF16] {
+    let expected = x.cast(dtype).cast(F32).matmul(w.cast(dtype).cast(F32).t())
+    check_plan_outputs(p.autocast(dtype), [x, w], [expected])
+  }
+}

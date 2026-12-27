@@ -13,8 +13,8 @@ priv struct MetalDriver {
   allocate : (Int32) -> MetalHandle
   download : (MetalHandle, FixedArray[Float]) -> Bool
   compute : (Bytes, FixedArray[Int32], Int32, Int32, FixedArray[Byte]) -> MetalHandle
-  matmul : (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Bool, Bool, Bool) -> MetalHandle
-  precision : Bool
+  matmul : (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Bool, Bool) -> MetalHandle
+  compact : Bool
   simd_matrix : Bool
   upload16 : (FixedArray[UInt16], Int32, Int32) -> MetalHandle
   download16 : (MetalHandle, FixedArray[UInt16]) -> Bool
@@ -100,7 +100,7 @@ pub fn Tensor::to_metal(self : Tensor) -> MetalTensor raise TensorError {
   let x = self.contiguous()
   let data = match x.buf {
     Singles(values) => (driver.upload)(values, x.layout.offset, x.numel())
-    Compact(_, values) if driver.precision =>
+    Compact(_, values) if driver.compact =>
       (driver.upload16)(values, x.layout.offset, x.numel())
     Compact(_) => raise DeviceError("Metal plugin lacks compact transfers")
     Doubles(_) => raise DTypeError("Metal does not support Float64")
@@ -118,7 +118,7 @@ pub fn MetalTensor::dtype(self : MetalTensor) -> DType {
 ///|
 /// Whether the loaded plugin supports direct 16-bit transfers and FP16 MPS products.
 pub fn metal_compact_available() -> Bool {
-  metal_driver is Some(driver) && driver.precision
+  metal_driver is Some(driver) && driver.compact
 }
 
 ///|
@@ -265,7 +265,7 @@ pub fn Plan::metal(
 ) -> MetalPlan raise TensorError {
   let driver = require_metal()
   let self = self.lower_products(None)
-  let formats = self.input_formats(compact, driver.precision)
+  let formats = self.input_formats(compact, driver.compact)
   let schedule = self.schedule(fuse, formats~)
   let kernels = []
   fn append_shader(
@@ -346,8 +346,11 @@ pub fn Plan::metal(
           append_shader(step.simd_product(self, dims, a), slots + [dest])
           continue
         }
-        let mps = a == b && (a == F32 || (a == F16 && driver.precision))
-        if mps && step.mps_shape(self, dims) is Some((rows, count)) {
+        // Float32 output alone does not guarantee Float32 accumulation
+        // with half inputs to MPS. Keep mixed products in our own kernels.
+        if a == F32 &&
+          b == F32 &&
+          step.mps_shape(self, dims) is Some((rows, count)) {
           let op = (driver.matmul)(
             slots[0],
             slots[1],
@@ -358,7 +361,6 @@ pub fn Plan::metal(
             count,
             dims.ta,
             dims.tb,
-            a == F16,
           )
           guard (driver.valid)(op) else {
             raise DeviceError("MPS matrix pipeline creation failed")

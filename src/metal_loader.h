@@ -2,7 +2,7 @@
 #include "metal_api.h"
 
 static const TensailMetalGraphV1 *metal_graph;
-static const TensailMetalPrecisionV1 *metal_precision;
+static const TensailMetalCompactV1 *metal_compact;
 
 #ifdef __APPLE__
 #include <stdatomic.h>
@@ -47,12 +47,12 @@ static void init_metal(void) {
         if (api && api->release && api->buffer && api->download && api->compute &&
             api->matmul && api->submit && api->wait && api->metrics && api->trim)
             metal_graph = api;
-        typedef const TensailMetalPrecisionV1 *(*precision_fn)(void);
-        precision_fn features = (precision_fn)dlsym(lib, "tensail_metal_precision_v1");
+        typedef const TensailMetalCompactV1 *(*compact_fn)(void);
+        compact_fn features = (compact_fn)dlsym(lib, "tensail_metal_compact_v1");
         if (metal_graph && features) {
-            const TensailMetalPrecisionV1 *p = features();
-            if (p && p->buffer16 && p->download16 && p->matmul_f16 && p->simd_matrix)
-                metal_precision = p;
+            const TensailMetalCompactV1 *p = features();
+            if (p && p->buffer16 && p->download16 && p->simd_matrix)
+                metal_compact = p;
         }
     }
 }
@@ -117,29 +117,28 @@ MOONBIT_FFI_EXPORT TensailMetalRef *tensail_graph_compute(
         groups, threads, (char *)error, Moonbit_array_length(error)));
 }
 
-MOONBIT_FFI_EXPORT int32_t tensail_graph_has_precision(void) {
-    return metal_precision != NULL;
+MOONBIT_FFI_EXPORT int32_t tensail_graph_has_compact(void) {
+    return metal_compact != NULL;
 }
 
 MOONBIT_FFI_EXPORT int32_t tensail_graph_simd_matrix(void) {
-    return metal_precision && metal_precision->simd_matrix();
+    return metal_compact && metal_compact->simd_matrix();
 }
 
 MOONBIT_FFI_EXPORT TensailMetalRef *tensail_graph_upload16(
     const uint16_t *data, int32_t offset, int32_t n) {
-    return metal_ref(metal_precision->buffer16(n ? data + offset : NULL, n));
+    return metal_ref(metal_compact->buffer16(n ? data + offset : NULL, n));
 }
 
 MOONBIT_FFI_EXPORT int32_t tensail_graph_download16(TensailMetalRef *ref, uint16_t *out) {
-    return metal_precision->download16(ref->object, out, Moonbit_array_length(out));
+    return metal_compact->download16(ref->object, out, Moonbit_array_length(out));
 }
 
 MOONBIT_FFI_EXPORT TensailMetalRef *tensail_graph_matmul(
     int32_t a, int32_t b, int32_t c, int32_t m, int32_t n, int32_t k,
-    int32_t batches, int32_t ta, int32_t tb, int32_t f16) {
+    int32_t batches, int32_t ta, int32_t tb) {
     TensailGemm g = {m, n, k, batches, ta, tb};
-    return metal_ref(f16 ? metal_precision->matmul_f16(a, b, c, g)
-                         : metal_graph->matmul(a, b, c, g));
+    return metal_ref(metal_graph->matmul(a, b, c, g));
 }
 
 MOONBIT_FFI_EXPORT TensailMetalRef *tensail_graph_submit(

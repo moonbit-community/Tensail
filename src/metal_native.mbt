@@ -34,7 +34,7 @@ extern "c" fn graph_compute(
 ) -> MetalHandle = "tensail_graph_compute"
 
 ///|
-extern "c" fn graph_has_precision() -> Bool = "tensail_graph_has_precision"
+extern "c" fn graph_has_compact() -> Bool = "tensail_graph_has_compact"
 
 ///|
 extern "c" fn graph_simd_matrix() -> Bool = "tensail_graph_simd_matrix"
@@ -65,7 +65,6 @@ extern "c" fn graph_matmul(
   batches : Int32,
   ta : Bool,
   tb : Bool,
-  f16 : Bool,
 ) -> MetalHandle = "tensail_graph_matmul"
 
 ///|
@@ -100,7 +99,7 @@ let metal_driver : MetalDriver? = if blas_backend == Accelerate &&
     download: graph_download,
     compute: graph_compute,
     matmul: graph_matmul,
-    precision: graph_has_precision(),
+    compact: graph_has_compact(),
     simd_matrix: graph_simd_matrix(),
     upload16: graph_upload16,
     download16: graph_download16,

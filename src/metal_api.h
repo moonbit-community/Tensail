@@ -37,13 +37,12 @@ typedef struct {
 
 const TensailMetalGraphV1 *tensail_metal_graph_v1(void);
 
-// Optional precision extension. Keep the original graph table compatible.
+// Optional compact extension. Keep the original graph table compatible.
 // All sizes count elements; even an odd number of 16-bit values is exact.
 typedef struct {
     void *(*buffer16)(const uint16_t *source, int32_t elements);
     int32_t (*download16)(void *, uint16_t *out, int32_t elements);
-    void *(*matmul_f16)(int32_t, int32_t, int32_t, TensailGemm);
     int32_t (*simd_matrix)(void);
-} TensailMetalPrecisionV1;
+} TensailMetalCompactV1;
 
-const TensailMetalPrecisionV1 *tensail_metal_precision_v1(void);
+const TensailMetalCompactV1 *tensail_metal_compact_v1(void);
