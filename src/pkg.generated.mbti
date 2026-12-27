@@ -66,20 +66,31 @@ pub fn Gradients::find(Self, Tensor) -> Tensor?
 pub fn Gradients::get(Self, Tensor) -> Tensor raise TensorError
 
 type Tensor
+pub fn Tensor::abs(Self) -> Self
 pub fn Tensor::add(Self, Self) -> Self raise TensorError
 pub fn Tensor::at(Self, ArrayView[Int32]) -> Double raise TensorError
 pub fn Tensor::backward(Self, seed? : Self, retain_intermediates? : Bool) -> Gradients raise TensorError
 pub fn Tensor::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::cast(Self, DType) -> Self
+pub fn Tensor::clamp(Self, Double, Double) -> Self raise TensorError
 pub fn Tensor::contiguous(Self) -> Self
+pub fn Tensor::cos(Self) -> Self
 pub fn Tensor::detach(Self) -> Self
 pub fn Tensor::div(Self, Self) -> Self raise TensorError
 pub fn Tensor::dtype(Self) -> DType
+pub fn Tensor::exp(Self) -> Self
+pub fn Tensor::expm1(Self) -> Self
 pub fn Tensor::flatten(Self, start? : Int32, end? : Int32) -> Self raise TensorError
 pub fn Tensor::flip(Self, Int32) -> Self raise TensorError
+pub fn Tensor::gelu(Self) -> Self
 pub fn Tensor::is_contiguous(Self) -> Bool
 pub fn Tensor::item(Self) -> Double raise TensorError
+pub fn Tensor::leaky_relu(Self, slope? : Double) -> Self
 pub fn Tensor::linear(Self, Self, bias? : Self) -> Self raise TensorError
+pub fn Tensor::log(Self) -> Self
+pub fn Tensor::log1p(Self) -> Self
+pub fn Tensor::log_sigmoid(Self) -> Self
+pub fn Tensor::map_with_grad(Self, (Double) -> Double, derivative~ : (Double) -> Double) -> Self
 pub fn Tensor::matmul(Self, Self) -> Self raise TensorError
 pub fn Tensor::mean(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::mean_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
@@ -88,22 +99,33 @@ pub fn Tensor::narrow(Self, Int32, Int32, Int32) -> Self raise TensorError
 pub fn Tensor::neg(Self) -> Self
 pub fn Tensor::numel(Self) -> Int32
 pub fn Tensor::permute(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Tensor::pow(Self, Double) -> Self
 pub fn Tensor::rank(Self) -> Int32
+pub fn Tensor::reciprocal(Self) -> Self
+pub fn Tensor::relu(Self) -> Self
 pub fn Tensor::requires_grad(Self) -> Bool
 pub fn Tensor::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Tensor::rsqrt(Self) -> Self
 pub fn Tensor::scale(Self, Double) -> Self
 pub fn Tensor::select(Self, Int32, Int32) -> Self raise TensorError
 pub fn Tensor::shape(Self) -> Array[Int32]
 pub fn Tensor::shares_storage(Self, Self) -> Bool
 pub fn Tensor::shift(Self, Double) -> Self
+pub fn Tensor::sigmoid(Self) -> Self
+pub fn Tensor::silu(Self) -> Self
+pub fn Tensor::sin(Self) -> Self
 pub fn Tensor::size(Self, Int32) -> Int32 raise TensorError
 pub fn Tensor::slice(Self, Int32, Int32, Int32, step? : Int32) -> Self raise TensorError
+pub fn Tensor::softplus(Self) -> Self
+pub fn Tensor::sqrt(Self) -> Self
+pub fn Tensor::square(Self) -> Self
 pub fn Tensor::squeeze(Self, axis? : Int32) -> Self raise TensorError
 pub fn Tensor::strides(Self) -> Array[Int32]
 pub fn Tensor::sub(Self, Self) -> Self raise TensorError
 pub fn Tensor::sum(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::sum_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::t(Self) -> Self raise TensorError
+pub fn Tensor::tanh(Self) -> Self
 pub fn Tensor::to_array(Self) -> Array[Double]
 pub fn Tensor::to_floats(Self) -> Array[Float]
 pub fn Tensor::track(Self) -> Self

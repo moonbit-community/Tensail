@@ -39,3 +39,16 @@ test "memory and elementwise operations" (b : @bench.T) {
   b.bench(name="f32 sum rows", () => b.keep(try! x.sum(axis=1)))
   b.bench(name="f32 scale 65536", () => b.keep(x.scale(0.125)))
 }
+
+///|
+test "f32 activations and gradients" (b : @bench.T) {
+  let x = bench_input(256, 256)
+  b.bench(name="tanh 65536", () => b.keep(x.tanh()))
+  b.bench(name="exp 65536", () => b.keep(x.exp()))
+  b.bench(name="relu 65536", () => b.keep(x.relu()))
+  let tracked = bench_input(64, 64).track()
+  let grad = try! @tensail.ones([64, 64])
+  b.bench(name="tanh + backward 4096", () => {
+    b.keep(try! tracked.tanh().backward(seed=grad))
+  })
+}

@@ -10,9 +10,9 @@ import {
 } for "test"
 
 options(
-  "native-stub": [ "blas.c" ],
+  "native-stub": [ "cpu.c" ],
   targets: {
-    "blas_native.mbt": [ "native", "llvm" ],
-    "blas_portable.mbt": [ "wasm", "wasm-gc", "js" ],
+    "cpu_native.mbt": [ "native", "llvm" ],
+    "cpu_portable.mbt": [ "wasm", "wasm-gc", "js" ],
   },
 )

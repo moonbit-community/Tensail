@@ -22,6 +22,9 @@ typedef void (*dgemm_fn)(int, int, int, int, int, int, double, const double *,
                          int, const double *, int, double, double *, int);
 static sgemm_fn sgemm;
 static dgemm_fn dgemm;
+#ifdef __APPLE__
+static void *accelerate;
+#endif
 
 MOONBIT_FFI_EXPORT int32_t tensail_init_blas(void) {
 #if defined(__APPLE__) || defined(TENSAIL_OPENBLAS)
@@ -32,6 +35,7 @@ MOONBIT_FFI_EXPORT int32_t tensail_init_blas(void) {
                        RTLD_LOCAL | RTLD_LAZY);
     if (!lib) return 0;
     const int backend = 1;
+    accelerate = lib;
     sgemm = (sgemm_fn)dlsym(lib, "cblas_sgemm$NEWLAPACK");
     dgemm = (dgemm_fn)dlsym(lib, "cblas_dgemm$NEWLAPACK");
     if (sgemm && dgemm) return backend;
@@ -50,6 +54,9 @@ MOONBIT_FFI_EXPORT int32_t tensail_init_blas(void) {
     sgemm = (sgemm_fn)dlsym(lib, "cblas_sgemm");
     dgemm = (dgemm_fn)dlsym(lib, "cblas_dgemm");
     if (sgemm && dgemm) return backend;
+#ifdef __APPLE__
+    accelerate = NULL;
+#endif
     dlclose(lib);
 #endif
     return 0;
@@ -71,4 +78,31 @@ MOONBIT_FFI_EXPORT void tensail_dgemm(
     int32_t ta, int32_t tb) {
     dgemm(RowMajor, ta ? Trans : NoTrans, tb ? Trans : NoTrans, m, n, k,
           1.0, a + ao, lda, b + bo, ldb, 0.0, c + co, n);
+}
+
+// Only fixed, NUL-terminated vForce names are passed from cpu_native.mbt.
+// The library handle owns the symbols for the lifetime of the process.
+MOONBIT_FFI_EXPORT void *tensail_vector_symbol(const uint8_t *name) {
+#ifdef __APPLE__
+    if (accelerate) return dlsym(accelerate, (const char *)name);
+#else
+    (void)name;
+#endif
+    return NULL;
+}
+
+MOONBIT_FFI_EXPORT int32_t tensail_vector_f32(
+    void *symbol, const float *x, float *out, int32_t offset, int32_t n) {
+    if (!symbol) return 0;
+    typedef void (*unary_fn)(float *, const float *, const int *);
+    ((unary_fn)symbol)(out, x + offset, &n);
+    return 1;
+}
+
+MOONBIT_FFI_EXPORT int32_t tensail_vector_f64(
+    void *symbol, const double *x, double *out, int32_t offset, int32_t n) {
+    if (!symbol) return 0;
+    typedef void (*unary_fn)(double *, const double *, const int *);
+    ((unary_fn)symbol)(out, x + offset, &n);
+    return 1;
 }

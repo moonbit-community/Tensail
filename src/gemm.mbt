@@ -44,7 +44,7 @@ fn[T : Real] portable_gemm(
 ) -> Unit {
   let row = if ta { 1 } else { lda }
   let col = if ta { lda } else { 1 }
-  if tb {
+  if tb && (m < 4 || n == 1) {
     // With the right operand transposed both dot-product inputs usually
     // have unit stride. Widen the accumulator to limit rounding error.
     for i in 0..<m {
@@ -59,16 +59,38 @@ fn[T : Real] portable_gemm(
       }
     }
   } else {
-    // Reuse a panel of B while streaming across the contiguous output rows.
+    // Reuse a panel of B while streaming contiguous output rows. For
+    // transposed input the scratch panel is bounded by 32 rows, even when
+    // k is large. Matrix::start and the BLAS layout checks bound each run.
+    let panel = if tb {
+      FixedArray::make(k.min(32) * n, T::narrow(0.0))
+    } else {
+      b
+    }
+    let rhs = panel.mut_view()
+    let out = c.mut_view()
+    let pitch = if tb { n } else { ldb }
     for kk = 0; kk < k; kk = kk + (k - kk).min(32) {
       let stop = (k - kk).min(32)
+      if tb {
+        for j in 0..<n {
+          for p in 0..<stop {
+            panel[p * n + j] = b[bo + j * ldb + kk + p]
+          }
+        }
+      }
+      let base = if tb { 0 } else { bo + kk * ldb }
       for i in 0..<m {
         let dest = co + i * n
-        for p in kk..<(kk + stop) {
-          let x = a[ao + i * row + p * col]
-          let y = bo + p * ldb
+        let start = ao + i * row + kk * col
+        for p in 0..<stop {
+          let x = a[start + p * col]
+          let y = base + p * pitch
           for j in 0..<n {
-            c[dest + j] += x * b[y + j]
+            out.unsafe_set(
+              dest + j,
+              out.unsafe_get(dest + j) + x * rhs.unsafe_get(y + j),
+            )
           }
         }
       }
