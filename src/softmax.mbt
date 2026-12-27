@@ -72,6 +72,8 @@ fn Tensor::softmax_rows(
   let shifted = match self.buf {
     Singles(x) => Singles(shift_rows(x, offset, n, width))
     Doubles(x) => Doubles(shift_rows(x, offset, n, width))
+    Compact(_, _) =>
+      abort("compact logits must be widened before normalization")
   }
   let weights = vec_exp(dense(shifted, shape))
   let output = match (shifted, weights.buf) {

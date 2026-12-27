@@ -191,9 +191,10 @@ fn[T : Real] finite_span(x : FixedArray[T], start : Int32, n : Int32) -> Bool {
 pub fn Tensor::all_finite(self : Tensor) -> Bool {
   if self.is_contiguous() {
     let start = self.layout.offset
-    return match self.buf {
-      Singles(x) => finite_span(x, start, self.numel())
-      Doubles(x) => finite_span(x, start, self.numel())
+    match self.buf {
+      Singles(x) => return finite_span(x, start, self.numel())
+      Doubles(x) => return finite_span(x, start, self.numel())
+      Compact(_, _) => ()
     }
   }
   for i in 0..<self.numel() {

@@ -84,6 +84,8 @@ pub(all) enum BlasBackend {
 pub(all) enum DType {
   F32
   F64
+  F16
+  BF16
 }
 pub fn DType::byte_size(Self) -> Int32
 

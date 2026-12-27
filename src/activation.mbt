@@ -213,6 +213,12 @@ fn Tensor::activation_grad(
       Singles(activation_pullback(y, g, gradient.layout, op))
     (Doubles(y), Doubles(g)) =>
       Doubles(activation_pullback(y, g, gradient.layout, op))
+    (Compact(a, _), Compact(b, _)) if a == b =>
+      return self
+        .detach()
+        .cast(F32)
+        .activation_grad(gradient.cast(F32), op)
+        .cast(a.dtype())
     _ => raise DTypeError("activation gradient precision changed")
   }
   dense(buf, self.layout.shape)

@@ -147,6 +147,8 @@ fn Tensor::patches(
       Singles(patch_kernel(data, offset, length, planes, h, w, fold))
     Doubles(data) =>
       Doubles(patch_kernel(data, offset, length, planes, h, w, fold))
+    Compact(kind, _) =>
+      return self.cast(F32).patches(h, w, fold).cast(kind.dtype())
   }
   dense(out, shape).with_parent(self, g => g.patches(h, w, !fold))
 }

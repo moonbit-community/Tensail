@@ -215,6 +215,8 @@ pub fn Tensor::index_select(
           x.blit_to(y, len=width, src_offset=src, dst_offset=width * i)
         (Doubles(x), Doubles(y)) =>
           x.blit_to(y, len=width, src_offset=src, dst_offset=width * i)
+        (Compact(_, x), Compact(_, y)) =>
+          x.blit_to(y, len=width, src_offset=src, dst_offset=width * i)
         _ => raise DTypeError("index_select dtype mismatch")
       }
     }

@@ -44,6 +44,9 @@ fn Tensor::normalize(
   if self.numel() == 0 {
     return self
   }
+  if self.buf is Compact(fmt, _) {
+    return self.cast(F32).normalize(a, kind).cast(fmt.dtype())
+  }
   let axes = if self.rank() == 0 { [] } else { [a] }
   let result = if self.is_contiguous() && a == self.rank() - 1 {
     self.softmax_rows(self.layout.shape[a], kind)
@@ -94,6 +97,9 @@ pub fn Tensor::logsumexp(
   axis? : Int32,
   keepdim~ : Bool = false,
 ) -> Tensor raise TensorError {
+  if self.buf is Compact(fmt, _) {
+    return self.cast(F32).logsumexp(axis?, keepdim~).cast(fmt.dtype())
+  }
   let axes = selected_axes(self.rank(), axis)
   if axes.is_empty() {
     return self

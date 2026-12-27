@@ -16,6 +16,12 @@ fn copy_into(from : Tensor, to : Buffer, layout : Layout) -> Unit {
       (Doubles(x), Doubles(y)) => copy_run(x, y, src, dst, sa, sb, block)
       (Singles(x), Doubles(y)) => convert_run(x, y, src, dst, sa, sb, block)
       (Doubles(x), Singles(y)) => convert_run(x, y, src, dst, sa, sb, block)
+      (Compact(a, x), Compact(b, y)) if a == b =>
+        copy_run(x, y, src, dst, sa, sb, block)
+      _ =>
+        for j in 0..<block {
+          to.write(dst + j * sb, from.buf.read(src + j * sa))
+        }
     }
   }
 }

@@ -4,12 +4,15 @@
 pub(all) enum DType {
   F32
   F64
+  F16
+  BF16
 }
 
 ///|
 priv enum Buffer {
   Singles(FixedArray[Float])
   Doubles(FixedArray[Double])
+  Compact(Half, FixedArray[UInt16])
 }
 
 ///|
@@ -17,6 +20,10 @@ fn Buffer::filled(n : Int32, value : Double, dtype : DType) -> Buffer {
   match dtype {
     F32 => Singles(FixedArray::make(n, Float::from_double(value)))
     F64 => Doubles(FixedArray::make(n, value))
+    F16 | BF16 => {
+      let kind = packed_format(dtype)
+      Compact(kind, FixedArray::make(n, kind.pack(value)))
+    }
   }
 }
 
@@ -25,6 +32,7 @@ fn Buffer::read(self : Buffer, i : Int32) -> Double {
   match self {
     Singles(data) => data[i].to_double()
     Doubles(data) => data[i]
+    Compact(kind, data) => kind.unpack(data[i])
   }
 }
 
@@ -34,6 +42,7 @@ fn Buffer::write(self : Buffer, i : Int32, value : Double) -> Unit {
   match self {
     Singles(data) => data[i] = Float::from_double(value)
     Doubles(data) => data[i] = value
+    Compact(kind, data) => data[i] = kind.pack(value)
   }
 }
 
@@ -77,6 +86,7 @@ pub fn tensor(
         FixedArray::makei(data.length(), i => Float::from_double(data[i])),
       )
     F64 => Doubles(FixedArray::from_array(data))
+    F16 | BF16 => packed_format(dtype).generate(data.length(), i => data[i])
   }
   dense(buf, shape.to_owned(), requires_grad~)
 }
@@ -190,6 +200,7 @@ pub fn Tensor::dtype(self : Tensor) -> DType {
   match self.buf {
     Singles(_) => F32
     Doubles(_) => F64
+    Compact(kind, _) => kind.dtype()
   }
 }
 

@@ -14,7 +14,7 @@ pub fn Tensor::cholesky(
   }
   let data = self.columns()
   let dtype = self.dtype()
-  let tolerance = if dtype == F32 { 1.0e-6 } else { 1.0e-14 }
+  let tolerance = if dtype == F64 { 1.0e-14 } else { 1.0e-6 }
   for batch in 0..<(self.numel() / (n * n)) {
     let base = batch * n * n
     for j in 0..<n {

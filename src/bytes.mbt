@@ -4,6 +4,7 @@ pub fn DType::byte_size(self : DType) -> Int32 {
   match self {
     F32 => 4
     F64 => 8
+    F16 | BF16 => 2
   }
 }
 
@@ -27,6 +28,13 @@ pub fn Tensor::write_bytes_le(
     raise IndexError("destination has insufficient room for the tensor")
   }
   match self.buf {
+    Compact(_, data) =>
+      for i in 0..<self.numel() {
+        out.unsafe_write_uint16_le(
+          offset + 2 * i,
+          data[self.layout.position(i)],
+        )
+      }
     Singles(data) =>
       for i in 0..<self.numel() {
         out.unsafe_write_uint32_le(
@@ -57,6 +65,16 @@ pub fn from_bytes_le(
     raise ShapeError("byte length does not match shape and precision")
   }
   let buf = match dtype {
+    F16 | BF16 =>
+      Compact(
+        packed_format(dtype),
+        FixedArray::makei(n, i => {
+          guard data[i * 2:] is [u16le(bits), ..] else {
+            raise IndexError("incomplete 16-bit value")
+          }
+          bits.to_uint16()
+        }),
+      )
     F32 =>
       Singles(
         FixedArray::makei(n, i => {

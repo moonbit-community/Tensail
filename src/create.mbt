@@ -11,6 +11,7 @@ pub fn generate(
   let buf = match dtype {
     F32 => Singles(FixedArray::makei(n, i => Float::from_double(init(i))))
     F64 => Doubles(FixedArray::makei(n, init))
+    F16 | BF16 => packed_format(dtype).generate(n, init)
   }
   dense(buf, dims, requires_grad~)
 }

@@ -210,6 +210,13 @@ fn gemm_shape(
 /// Both arguments have at least two axes and matching dtypes. New result
 /// buffers are always disjoint from the inputs and never overlap across batches.
 fn matrix_product(x : Tensor, y : Tensor) -> Tensor raise TensorError {
+  if x.buf is Compact(_, _) {
+    // Matmul attaches its own parents. Widen once per logical operand,
+    // accumulating the entire contraction before narrowing its output.
+    return matrix_product(x.detach().cast(F32), y.detach().cast(F32)).cast(
+      x.dtype(),
+    )
+  }
   let { m, n, k, batch, output: shape, .. } = gemm_shape(
     x.layout.shape,
     y.layout.shape,
@@ -224,11 +231,10 @@ fn matrix_product(x : Tensor, y : Tensor) -> Tensor raise TensorError {
   // accumulates into the destination and therefore still needs zeros.
   let out = if blas_backend == Portable {
     Buffer::filled(len, 0.0, x.dtype())
+  } else if x.dtype() == F32 {
+    Singles(raw_floats(len))
   } else {
-    match x.dtype() {
-      F32 => Singles(raw_floats(len))
-      F64 => Doubles(raw_doubles(len))
-    }
+    Doubles(raw_doubles(len))
   }
   let a = x.matrix(batch)
   let b = y.matrix(batch)

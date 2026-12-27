@@ -18,6 +18,8 @@ test "safe tensor roundtrip exports logical order and discards graph identity" {
   let x = @ts.arange(6).reshape([2, 3]).track()
   let tensors = {
     "编码器.weight": x.flip(0).t(),
+    "half": x.cast(F16).flip(1),
+    "brain": x.cast(BF16).t(),
     "expand": @ts.scalar(1.0 / 3.0, dtype=F64).broadcast_to([3]),
     "empty": @ts.zeros([0]),
   }

@@ -99,6 +99,16 @@ fn Tensor::normalize_suffix(
   let x = self.contiguous()
   let offset = x.layout.offset
   let (buf, scale) = match x.buf {
+    Compact(kind, _) =>
+      return self
+        .cast(F32)
+        .normalize_suffix(
+          normalized_shape,
+          eps,
+          center,
+          adjoint?=adjoint.map(g => g.cast(F32)),
+        )
+        .cast(kind.dtype())
     Singles(data) => {
       let (out, inverse) = normalize_rows(
         data, offset, width, rows, eps, center,

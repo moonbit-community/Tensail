@@ -108,6 +108,10 @@ fn pool_apply(
       Singles(pool_kernel(data, offset, length, planes, h, w, op, backward))
     Doubles(data) =>
       Doubles(pool_kernel(data, offset, length, planes, h, w, op, backward))
+    Compact(kind, _) =>
+      return pool_apply(x.cast(F32), shape, h, w, op, backward).cast(
+        kind.dtype(),
+      )
   }
   dense(buf, shape)
 }

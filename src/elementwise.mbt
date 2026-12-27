@@ -191,6 +191,10 @@ fn Tensor::binary(
   let buf = match (self.buf, other.buf) {
     (Singles(x), Singles(y)) => Singles(zip_kernel(op, x, a, y, b))
     (Doubles(x), Doubles(y)) => Doubles(zip_kernel(op, x, a, y, b))
+    (Compact(k, x), Compact(l, y)) if k == l =>
+      k.generate(a.len, i => {
+        binary_value(op, k.unpack(x[a.position(i)]), k.unpack(y[b.position(i)]))
+      })
     _ => raise DTypeError("binary operation requires matching dtypes")
   }
   let result = dense(buf, shape)
@@ -285,6 +289,10 @@ fn Tensor::map_raw(self : Tensor, f : (Double) -> Double) -> Tensor {
   let buf = match self.buf {
     Singles(x) => Singles(map_kernel(x, self.layout, f))
     Doubles(x) => Doubles(map_kernel(x, self.layout, f))
+    Compact(kind, x) =>
+      kind.generate(self.numel(), i => {
+        f(kind.unpack(x[self.layout.position(i)]))
+      })
   }
   dense(buf, self.layout.shape)
 }
@@ -374,6 +382,17 @@ fn Tensor::scalar_op(self : Tensor, op : ScalarOp) -> Tensor {
   let out = match self.buf {
     Singles(x) => Singles(scalar_kernel(x, self.layout, op))
     Doubles(x) => Doubles(scalar_kernel(x, self.layout, op))
+    Compact(kind, x) =>
+      kind.generate(self.numel(), i => {
+        let v = kind.unpack(x[self.layout.position(i)])
+        match op {
+          Scale(factor) => v * factor
+          Shift(delta) => v + delta
+          Rectify => if v < 0.0 { 0.0 } else { v }
+          Squared => v * v
+          Root => v.sqrt()
+        }
+      })
   }
   dense(out, self.layout.shape)
 }

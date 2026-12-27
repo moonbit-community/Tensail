@@ -189,6 +189,8 @@ fn Tensor::reduce_sum(
   let buf = match self.buf {
     Singles(x) => Singles(sum_kernel(x, plan, mean))
     Doubles(x) => Doubles(sum_kernel(x, plan, mean))
+    Compact(kind, _) =>
+      return self.cast(F32).reduce_sum(axes, keepdim, mean).cast(kind.dtype())
   }
   let old = self.layout.shape
   let keep = plan.keep

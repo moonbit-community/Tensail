@@ -19,7 +19,7 @@ test "store a transposed weight in logical order" {
 }
 ```
 
-Only F32 and F64 payloads are supported. Export materializes views in
+Supported payloads include F16, BF16, F32 and F64. Export materializes views in
 row-major order, without graph identity or storage sharing. The decoder
 checks the UTF-8 header, duplicate keys, integer shapes, offsets and exact
 payload coverage. Header size is limited to 100,000,000 bytes. Whole archives

@@ -1,5 +1,5 @@
 ///|
-/// Serialize a named collection. Float64 values precede Float32 values to
+/// Serialize a named collection. Wider types precede narrower types to
 /// keep tensor offsets naturally aligned without gaps in the data section.
 pub fn encode(
   tensors : Map[String, @ts.Tensor],
@@ -33,6 +33,8 @@ pub fn encode(
       dtype: match tensor.dtype() {
         F32 => "F32"
         F64 => "F64"
+        F16 => "F16"
+        BF16 => "BF16"
       },
       shape: tensor.shape(),
       data_offsets: (size, end),

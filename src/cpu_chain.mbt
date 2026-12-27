@@ -127,6 +127,7 @@ fn run_chain(
           data
         }),
       )
+    F16 | BF16 => abort("compact chains use individual rounded operations")
   }
   dense(out, body[0].shape)
 }

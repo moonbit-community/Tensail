@@ -1,0 +1,84 @@
+///|
+/// A compact buffer can only carry one of the two 16-bit encodings.
+#derive(Eq)
+priv enum Half {
+  Binary16
+  BFloat16
+}
+
+///|
+fn Half::dtype(self : Half) -> DType {
+  match self {
+    Binary16 => F16
+    BFloat16 => BF16
+  }
+}
+
+///|
+/// Convert directly from Double. Rounding through Float first changes
+/// which side of a midpoint a value lies on. Subnormals borrow bits from
+/// the significand until even the implicit leading one is discarded.
+fn Half::pack(self : Half, value : Double) -> UInt16 {
+  let bits = value.reinterpret_as_uint64()
+  let sign = ((bits >> 48) & 0x8000UL).to_uint()
+  let exp = ((bits >> 52) & 0x7ffUL).to_int()
+  let mantissa = bits & 0x000f_ffff_ffff_ffffUL
+  let (width, bias) = match self {
+    Binary16 => (10, 15)
+    BFloat16 => (7, 127)
+  }
+  let limit = 2 * bias + 1
+  let e = exp - 1023 + bias
+  if e >= limit {
+    let payload = if exp == 2047 && mantissa != 0UL {
+      1U << (width - 1)
+    } else {
+      0U
+    }
+    return (sign | (limit.reinterpret_as_uint() << width) | payload).to_uint16()
+  }
+  if e < -width {
+    return sign.to_uint16()
+  }
+  let shift = 52 - width + (1 - e).max(0)
+  let sig = mantissa | (1UL << 52)
+  // Round to nearest, ties to even. Adding the retained hidden bit also
+  // handles carry from the largest subnormal and overflow to infinity.
+  let bias_bits = (1UL << (shift - 1)) - 1UL + ((sig >> shift) & 1UL)
+  let rounded = ((sig + bias_bits) >> shift).to_uint()
+  let magnitude = ((e - 1).max(0).reinterpret_as_uint() << width) + rounded
+  (sign | magnitude).to_uint16()
+}
+
+///|
+fn Half::unpack(self : Half, code : UInt16) -> Double {
+  let b = code.to_uint()
+  if self is BFloat16 {
+    return Float::reinterpret_from_uint(b << 16).to_double()
+  }
+  let exp = (b >> 10) & 31U
+  let fraction = b & 1023U
+  if exp == 0U {
+    let x = fraction.to_double() * (1.0 / 16777216.0)
+    return if b >= 0x8000U { -x } else { x }
+  }
+  let e = if exp == 31U { 255U } else { exp + 112U }
+  Float::reinterpret_from_uint(
+    ((b & 0x8000U) << 16) | (e << 23) | (fraction << 13),
+  ).to_double()
+}
+
+///|
+/// Only use this for already validated 16-bit storage.
+fn packed_format(dtype : DType) -> Half {
+  match dtype {
+    F16 => Binary16
+    BF16 => BFloat16
+    F32 | F64 => abort("expected compact storage")
+  }
+}
+
+///|
+fn Half::generate(self : Half, n : Int32, init : (Int32) -> Double) -> Buffer {
+  Compact(self, FixedArray::makei(n, i => self.pack(init(i))))
+}

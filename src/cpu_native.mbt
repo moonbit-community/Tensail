@@ -117,6 +117,7 @@ fn vector_kernel(
           return dense(Doubles(out), x.layout.shape)
         }
       }
+      Compact(_, _) => ()
     }
     x.map_raw(fallback)
   }
@@ -232,6 +233,7 @@ fn tiled_vector(
         transform_tiles(values, start, n, op, (a, b, i, k) => {
           vector_f64(double, a, b, i, k)
         }).map(v => Doubles(v))
+      Compact(_, _) => None
     }
     match result {
       None => fallback(x)

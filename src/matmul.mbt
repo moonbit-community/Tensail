@@ -94,6 +94,12 @@ pub fn Tensor::linear(
     weight.layout.shape,
     bias.map(b => b.layout.shape),
   )
+  if self.buf is Compact(_, _) {
+    return self
+      .cast(F32)
+      .linear(weight.cast(F32), bias?=bias.map(b => b.cast(F32)))
+      .cast(self.dtype())
+  }
   if self.rank() != 2 {
     let shape = self.shape()
     let last = shape.length() - 1

@@ -182,10 +182,11 @@ pub fn Plan::run(
     values[i] = Some(x)
   }
   let dtype = if inputs.is_empty() { F32 } else { inputs[0].dtype() }
+  let tile = fuse && !tracking && (dtype == F32 || dtype == F64)
   let remaining = self.uses.copy()
   let mut i = self.input_count
   while i < self.nodes.length() {
-    let end = if tracking || !fuse { i } else { self.chain_end(i) }
+    let end = if tile { self.chain_end(i) } else { i }
     values[end] = Some(
       if i == end {
         self.nodes[i].eval(values, dtype)
