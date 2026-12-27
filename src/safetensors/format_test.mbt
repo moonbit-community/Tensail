@@ -95,3 +95,15 @@ test "reject malformed and inconsistent files before exposing tensors" {
     ),
   )
 }
+
+///|
+test "shape and offset values must be unsigned JSON integer tokens" {
+  for token in ["1.0", "1e0", "1.0000000000000000001", "2147483648"] {
+    let header = "{\"w\":{\"dtype\":\"F32\",\"shape\":[\{token}],\"data_offsets\":[0,4]}}"
+    assert_true(malformed(archive(header, 4)))
+  }
+  for token in ["-0", "0.0", "0e0"] {
+    let header = "{\"w\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[\{token},4]}}"
+    assert_true(malformed(archive(header, 4)))
+  }
+}

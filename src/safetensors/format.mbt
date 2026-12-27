@@ -18,7 +18,7 @@ pub(all) suberror FormatError {
 const MAX_HEADER_BYTES = 100000000
 
 ///|
-#derive(@json.FromJson, @json.ToJson)
+#derive(@json.ToJson)
 priv struct Entry {
   dtype : String
   shape : Array[Int32]

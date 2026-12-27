@@ -6,13 +6,44 @@ fn parse_header(data : BytesView) -> Map[String, Json] raise FormatError {
   let text = @utf8.decode(data) catch {
     _ => raise InvalidHeader("invalid UTF-8")
   }
-  let json = @json.parse(text, reject_duplicate_keys=true) catch {
+  let json = @json.parse(
+    text,
+    reject_duplicate_keys=true,
+    preserve_number_repr=true,
+  ) catch {
     _ => raise InvalidHeader("malformed JSON or duplicate key")
   }
   guard json is Object(fields) else {
     raise InvalidHeader("expected a JSON object")
   }
   fields
+}
+
+///|
+/// Unsigned integer tokens are required for SafeTensors shapes and offsets.
+/// Looking at the Double alone would accept fractions rounded to an integer.
+fn unsigned_index(value : Json, name : String) -> Int32 raise FormatError {
+  guard value is Number(n, repr=Some(raw)) &&
+    n <= @int.MAX_VALUE.to_double() &&
+    raw.iter().all(c => c.is_ascii_digit()) else {
+    raise InvalidTensor(name)
+  }
+  n.to_int()
+}
+
+///|
+fn Entry::parse(value : Json, name : String) -> Entry raise FormatError {
+  guard value is Object(fields) &&
+    fields.get("dtype") is Some(String(dtype)) &&
+    fields.get("shape") is Some(Array(dims)) &&
+    fields.get("data_offsets") is Some(Array([lo, hi])) else {
+    raise InvalidTensor(name)
+  }
+  {
+    dtype,
+    shape: dims.map(d => unsigned_index(d, name)),
+    data_offsets: (unsigned_index(lo, name), unsigned_index(hi, name)),
+  }
 }
 
 ///|
@@ -35,10 +66,7 @@ pub fn decode(data : BytesView) -> Archive raise FormatError {
   }
   let entries : Array[(String, Entry)] = []
   for name, value in fields {
-    let entry : Entry = @json.from_json(value) catch {
-      _ => raise InvalidTensor(name)
-    }
-    entries.push((name, entry))
+    entries.push((name, Entry::parse(value, name)))
   }
   entries.sort_by((a, b) => a.1.data_offsets.compare(b.1.data_offsets))
   let size = data.length() - start
