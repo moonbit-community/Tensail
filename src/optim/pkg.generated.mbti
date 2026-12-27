@@ -20,11 +20,15 @@ pub fn sgd(ArrayView[@nn.Parameter], lr~ : Double, momentum? : Double, nesterov?
 
 // Types and methods
 type Optimizer
+pub fn Optimizer::backward_step(Self, @tensail.Tensor, max_norm? : Double) -> StepStats? raise @tensail.TensorError
 pub fn Optimizer::checkpoint(Self) -> Bytes raise @safetensors.FormatError
+pub fn Optimizer::enable_loss_scaling(Self, initial? : Double, growth_interval? : Int32) -> Unit raise @tensail.TensorError
 pub fn Optimizer::learning_rate(Self) -> Double
+pub fn Optimizer::loss_scale(Self) -> Double?
 pub fn Optimizer::set_learning_rate(Self, Double) -> Unit raise @tensail.TensorError
 pub fn Optimizer::step(Self, @tensail.Gradients, max_norm? : Double) -> StepStats raise @tensail.TensorError
 pub fn Optimizer::step_count(Self) -> Int32
+pub fn Optimizer::step_tensors(Self, ArrayView[@tensail.Tensor], max_norm? : Double, scaled? : Bool) -> StepStats? raise @tensail.TensorError
 
 pub struct StepStats {
   step : Int32

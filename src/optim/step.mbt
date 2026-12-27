@@ -19,33 +19,79 @@ pub fn Optimizer::step(
   grads : Gradients,
   max_norm? : Double,
 ) -> StepStats raise TensorError {
+  let raw = self.params.map(p => grads.get(p.value()))
+  self.step_tensors(raw, max_norm?).unwrap()
+}
+
+///|
+/// Use explicit VJPs from a compiled graph, in parameter order. Arrays
+/// carry no leaf identities, so the caller owns the association. Pass
+/// scaled=true only when the current loss_scale was the backward seed.
+pub fn Optimizer::step_tensors(
+  self : Optimizer,
+  grads : ArrayView[Tensor],
+  max_norm? : Double,
+  scaled~ : Bool = false,
+) -> StepStats? raise TensorError {
   guard self.count < @int.MAX_VALUE else {
     raise @tensail.InvalidArgument("step counter overflow")
   }
   let step = self.count + 1
-  let gradients = self.params.map(p => grads.get(p.value()))
+  guard self.params.length() == grads.length() else {
+    raise @tensail.GradientError("wrong number of gradients")
+  }
+  if max_norm is Some(limit) && !(limit >= 0.0 && limit.is_finite()) {
+    raise @tensail.InvalidArgument("invalid maximum norm")
+  }
+  let scaling = if scaled {
+    guard self.scaling is Some(state) else {
+      raise @tensail.InvalidArgument(
+        "enable loss scaling before supplying scaled gradients",
+      )
+    }
+    Some(state)
+  } else {
+    None
+  }
+  let gradients = Array::makei(grads.length(), i => {
+    let leaf = self.params[i].value()
+    let dtype = compute_dtype(leaf.dtype())
+    let raw = grads[i]
+    guard raw.shape() == leaf.shape() else {
+      raise @tensail.ShapeError("gradient \{i} has the wrong shape")
+    }
+    guard raw.dtype() == leaf.dtype() || raw.dtype() == dtype else {
+      raise @tensail.DTypeError(
+        "gradient \{i} must match the model or update precision",
+      )
+    }
+    let g = raw.detach().cast(dtype)
+    match scaling {
+      None => g
+      Some(s) => g.scale(1.0 / s.value)
+    }
+  })
   let mut norm = 0.0
   for g in gradients {
     norm = @math.hypot(norm, g.norm_value())
   }
   guard norm.is_finite() else {
+    if scaling is Some(s) {
+      self.scaling = Some(s.adjust(false))
+      return None
+    }
     raise @tensail.GradientError("nonfinite gradient norm")
   }
   let clip_scale = match max_norm {
     None => 1.0
-    Some(limit) => {
-      guard limit >= 0.0 && limit.is_finite() else {
-        raise @tensail.InvalidArgument("invalid maximum norm")
-      }
-      (limit / (norm + 1.0e-6)).min(1.0)
-    }
+    Some(limit) => (limit / (norm + 1.0e-6)).min(1.0)
   }
   let next : Array[Tensor] = []
   let rule = match self.rule {
     Sgd(momentum~, nesterov~, velocity~) => {
       let updated = []
-      for i, p in self.params {
-        let w = p.value(mode=Eval)
+      for i in 0..<self.params.length() {
+        let w = self.weight(i)
         let raw = gradients[i]
         let clipped = if clip_scale < 1.0 { raw.scale(clip_scale) } else { raw }
         let g = regularize(clipped, w, self.decay)
@@ -71,9 +117,9 @@ pub fn Optimizer::step(
       let v = []
       let shrink = if decoupled { 1.0 - self.lr * self.decay } else { 1.0 }
       let l2 = if decoupled { 0.0 } else { self.decay }
-      for i, p in self.params {
+      for i in 0..<self.params.length() {
         let (weight, mean, variance) = @tensail.adam_update(
-          p.value(mode=Eval),
+          self.weight(i),
           gradients[i],
           first[i],
           second[i],
@@ -96,14 +142,11 @@ pub fn Optimizer::step(
       Adam(beta1~, beta2~, eps~, decoupled~, first=m, second=v)
     }
   }
-  guard next.all(x => x.all_finite()) else {
-    raise @tensail.GradientError("nonfinite parameter update")
-  }
-  // Candidate shapes and dtypes follow directly from this group's parameters.
-  for i, p in self.params {
-    p.assign(next[i])
-  }
+  self.publish(next)
   self.rule = rule
   self.count = step
-  { step, grad_norm: norm, clip_scale, }
+  if scaling is Some(s) {
+    self.scaling = Some(s.adjust(true))
+  }
+  Some({ step, grad_norm: norm, clip_scale, })
 }

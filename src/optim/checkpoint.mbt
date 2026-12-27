@@ -9,13 +9,22 @@ pub fn Optimizer::checkpoint(
 ) -> Bytes raise @safetensors.FormatError {
   let data : Map[String, Tensor] = Map([])
   for i, p in self.params {
-    data["param.\{i}"] = p.value(mode=Eval)
+    let model = p.value(mode=Eval)
+    data["param.\{i}"] = model
+    if model.dtype() != compute_dtype(model.dtype()) {
+      data["master.\{i}"] = self.weight(i)
+    }
   }
   let meta : Map[String, String] = {
     "format": FORMAT,
     "step": self.count.to_string(),
     "lr": self.lr.to_string(),
     "weight_decay": self.decay.to_string(),
+  }
+  if self.scaling is Some(s) {
+    meta["loss_scale"] = s.value.to_string()
+    meta["growth_interval"] = s.interval.to_string()
+    meta["growth_tracker"] = s.good.to_string()
   }
   match self.rule {
     Sgd(momentum~, nesterov~, velocity~) => {
@@ -59,7 +68,12 @@ fn take_slots(
       raise @tensail.InvalidArgument("missing checkpoint tensor \{key}")
     }
     let p = params[i].value()
-    guard p.shape() == x.shape() && p.dtype() == x.dtype() else {
+    let dtype = if prefix == "param" {
+      p.dtype()
+    } else {
+      compute_dtype(p.dtype())
+    }
+    guard p.shape() == x.shape() && dtype == x.dtype() else {
       raise @tensail.InvalidArgument("incompatible checkpoint tensor \{key}")
     }
     guard x.all_finite() else {
@@ -67,6 +81,13 @@ fn take_slots(
     }
     x
   })
+}
+
+///|
+fn integer(meta : Map[String, String], key : String) -> Int32 raise TensorError {
+  @string.parse_int(meta.get_or_default(key, "")) catch {
+    _ => raise @tensail.InvalidArgument("invalid integer field \{key}")
+  }
 }
 
 ///|
@@ -84,9 +105,7 @@ pub fn restore(
   guard meta.get("format") == Some(FORMAT) else {
     raise @tensail.InvalidArgument("unknown checkpoint format")
   }
-  let step = @string.parse_int(meta.get_or_default("step", "")) catch {
-    _ => raise @tensail.InvalidArgument("invalid step count")
-  }
+  let step = integer(meta, "step")
   guard step >= 0 else { raise @tensail.InvalidArgument("negative step count") }
   let lr = number(meta, "lr")
   let decay = number(meta, "weight_decay")
@@ -122,12 +141,41 @@ pub fn restore(
     }
     _ => raise @tensail.InvalidArgument("unknown optimizer in checkpoint")
   }
+  if meta.contains("loss_scale") ||
+    meta.contains("growth_tracker") ||
+    meta.contains("growth_interval") {
+    let value = number(meta, "loss_scale")
+    let interval = integer(meta, "growth_interval")
+    let good = integer(meta, "growth_tracker")
+    guard good >= 0 &&
+      good < interval &&
+      value.is_finite() &&
+      value > 0 &&
+      Float::from_double(value).to_double() == value else {
+      raise @tensail.InvalidArgument("invalid loss scaling state")
+    }
+    opt.scaling = Some({ value, interval, good, })
+  }
+  // Validate the model and its full-precision counterpart as a pair
+  // before replacing any live parameter.
+  for i, w in weights {
+    if w.dtype() != compute_dtype(w.dtype()) {
+      guard tensors.remove_and_get("master.\{i}") is Some(m) &&
+        m.dtype() == F32 &&
+        m.shape() == w.shape() &&
+        m.all_finite() &&
+        m.cast(w.dtype()).eq(w).all() else {
+        raise @tensail.InvalidArgument(
+          "missing or inconsistent master weight \{i}",
+        )
+      }
+      weights[i] = m
+    }
+  }
   guard tensors.is_empty() else {
     raise @tensail.InvalidArgument("unexpected checkpoint tensors")
   }
-  for i, p in params {
-    p.assign(weights[i])
-  }
+  opt.publish(weights)
   opt.count = step
   opt
 }

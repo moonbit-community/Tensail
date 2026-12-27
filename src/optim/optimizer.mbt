@@ -23,6 +23,8 @@ priv enum Rule {
 /// An ordered group of distinct parameters sharing an update rule.
 struct Optimizer {
   params : Array[Parameter]
+  masters : Map[Int32, Master]
+  mut scaling : Scaling?
   mut rule : Rule
   mut count : Int32
   mut lr : Double
@@ -74,7 +76,7 @@ fn check_group(
 fn slots(params : ArrayView[Parameter]) -> Array[Tensor] raise TensorError {
   Array::makei(params.length(), i => {
     let p = params[i].value(mode=Eval)
-    @tensail.zeros(p.shape(), dtype=p.dtype())
+    @tensail.zeros(p.shape(), dtype=compute_dtype(p.dtype()))
   })
 }
 
@@ -96,6 +98,8 @@ pub fn sgd(
   let velocity = if momentum == 0.0 { [] } else { slots(params) }
   {
     params: params.to_owned(),
+    masters: Map([]),
+    scaling: None,
     rule: Sgd(momentum~, nesterov~, velocity~),
     count: 0,
     lr,
@@ -123,7 +127,15 @@ fn adaptive(
   // Both moments start at the same immutable zero tensors.
   let first = slots(params)
   let rule = Adam(beta1~, beta2~, eps~, decoupled~, first~, second=first)
-  { params: params.to_owned(), rule, count: 0, lr, decay, }
+  {
+    params: params.to_owned(),
+    masters: Map([]),
+    scaling: None,
+    rule,
+    count: 0,
+    lr,
+    decay,
+  }
 }
 
 ///|
