@@ -103,3 +103,61 @@ test "compact gradients and checkpoints reject invalid states transactionally" {
   assert_eq(p.value().item(), 9)
   assert_eq(q.value().item(), 2)
 }
+
+///|
+test "train a captured mixed graph through overflow, batch changes and a checkpoint" {
+  for device in [false, true] {
+    if device && @tensail.metal_metrics() is None {
+      continue
+    }
+    let linear = @nn.Linear(1, 1, bias=false, rng=@tensail.generator(23UL))
+    linear.weight.assign(@tensail.zeros([1, 1]))
+    let params = linear.parameters()
+    let mut opt = @optim.sgd(params, lr=0.25)
+    opt.enable_loss_scaling(initial=32768, growth_interval=4)
+    let graph = @tensail.DynamicPlan::capture(
+        [
+          [Symbol("batch"), Fixed(1)],
+          [Symbol("batch"), Fixed(1)],
+          [Fixed(1), Fixed(1)],
+        ],
+        xs => [@nn.mse_loss(linear.forward(xs[0], Train), xs[1])],
+      )
+      .with_gradients([2], seed=[])
+      .autocast(F16)
+    let mut skipped = 0
+    for attempt in 0..<18 {
+      let batch = if attempt < 4 || attempt % 2 == 0 { 1 } else { 3 }
+      let x = @tensail.ones([batch, 1])
+      let args = [
+        x,
+        x.scale(2),
+        linear.weight.value(),
+        @tensail.scalar(opt.loss_scale().unwrap()),
+      ]
+      let values = if device {
+        ignore(graph.prepare(args))
+        let executable = graph.metal(args.map(t => t.shape()), compact=[2])
+        let storage = executable.input_dtypes()
+        let inputs = Array::makei(args.length(), i => {
+          args[i].detach().cast(storage[i]).to_metal()
+        })
+        executable.run(inputs).map(t => t.download())
+      } else {
+        graph.run(args)
+      }
+      if opt.step_tensors(values[1:], scaled=true) is None {
+        skipped += 1
+        assert_eq(opt.step_count(), 0)
+        assert_eq(linear.weight.value().item(), 0.0)
+      }
+      if attempt == 6 {
+        opt = @optim.restore(params, opt.checkpoint())
+      }
+    }
+    assert_eq(skipped, 2)
+    assert_eq(opt.step_count(), 16)
+    assert_eq(graph.stats().misses, 2L)
+    assert_true((linear.weight.value().item() - 2.0).abs() <= 0.001)
+  }
+}

@@ -252,3 +252,35 @@ pub fn Plan::with_gradients(
   values.append(graph.gradients(y, targets, seed?=cotangent))
   graph.compile(values)
 }
+
+///|
+/// Cache the joint forward/backward specialization, including any
+/// shape-dependent gradient reductions. A seed specification appends
+/// one input to the contract. Use seed=[] for a runtime scalar scale.
+pub fn DynamicPlan::with_gradients(
+  self : DynamicPlan,
+  wrt : ArrayView[Int32],
+  output~ : Int32 = 0,
+  seed? : Array[Dim],
+) -> DynamicPlan raise TensorError {
+  let spec = self.spec.copy()
+  let n = spec.length()
+  if seed is Some(shape) {
+    spec.push(shape)
+  }
+  let seeded = seed is Some(_)
+  let indices = wrt.to_owned()
+  let build = self.build
+  DynamicPlan::create(spec, self.capacity, (shapes, samples) => {
+    let forward = if seeded {
+      build(shapes[:n].to_owned(), samples.map(xs => xs[:n]))
+    } else {
+      build(shapes, samples)
+    }
+    let joint = forward.with_gradients(indices, output~, seed=seeded)
+    if seeded {
+      joint.check_input(n, shapes[n])
+    }
+    joint
+  })
+}

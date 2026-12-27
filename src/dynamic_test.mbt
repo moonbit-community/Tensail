@@ -137,3 +137,23 @@ test "cached Metal executables can be evicted while a submitted job is in flight
   p.clear_cache()
   assert_eq(job.wait()[0].download().to_array(), [3.0, 3.0])
 }
+
+///|
+test "a dynamic VJP validates its seed signature and caches the differentiated body" {
+  let p = @tensail.DynamicPlan([[Symbol("n")]], (_, xs) => [xs[0].square()])
+  let indices = [0]
+  let joint = p.with_gradients(indices, seed=[Symbol("m")])
+  indices[0] = 8
+  assert_true(
+    failure(() => joint.specialize([[3], [2]])) is @tensail.ShapeError(_),
+  )
+  assert_eq(joint.stats().entries, 0)
+  let x = @tensail.arange(3)
+  let dy = @tensail.tensor([4, -3, 2], [3])
+  let values = joint.run([x, dy])
+  assert_eq(values[0].to_array(), [0.0, 1.0, 4.0])
+  assert_eq(values[1].to_array(), [0.0, -6.0, 8.0])
+  assert_eq(joint.run([x, dy.neg()])[1].to_array(), [0.0, 6.0, -8.0])
+  assert_eq(joint.stats().hits, 1L)
+  assert_eq(p.stats().entries, 0)
+}

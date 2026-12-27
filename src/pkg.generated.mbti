@@ -119,6 +119,7 @@ pub fn DynamicPlan::prepare(Self, ArrayView[Tensor]) -> Plan raise TensorError
 pub fn DynamicPlan::run(Self, ArrayView[Tensor], fuse? : Bool) -> Array[Tensor] raise TensorError
 pub fn DynamicPlan::specialize(Self, ArrayView[Array[Int32]]) -> Plan raise TensorError
 pub fn DynamicPlan::stats(Self) -> CacheStats
+pub fn DynamicPlan::with_gradients(Self, ArrayView[Int32], output? : Int32, seed? : Array[Dim]) -> Self raise TensorError
 
 type Expr
 pub fn Expr::add(Self, Self) -> Self raise TensorError
