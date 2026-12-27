@@ -15,6 +15,8 @@ pub fn cat(ArrayView[Tensor], axis? : Int32) -> Tensor raise TensorError
 
 pub fn eye(Int32, cols? : Int32, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
+pub fn from_bytes_le(BytesView, ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
+
 pub fn from_floats(ArrayView[Float], ArrayView[Int32], requires_grad? : Bool) -> Tensor raise TensorError
 
 pub fn full(ArrayView[Int32], Double, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
@@ -67,6 +69,7 @@ pub(all) enum DType {
   F32
   F64
 }
+pub fn DType::byte_size(Self) -> Int32
 
 type Gradients
 pub fn Gradients::add(Self, Self) -> Self raise TensorError
@@ -148,6 +151,7 @@ pub fn Tensor::min_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise T
 pub fn Tensor::minimum(Self, Self) -> Self raise TensorError
 pub fn Tensor::mul(Self, Self) -> Self raise TensorError
 pub fn Tensor::narrow(Self, Int32, Int32, Int32) -> Self raise TensorError
+pub fn Tensor::nbytes(Self) -> Int64
 pub fn Tensor::ne(Self, Self) -> Mask raise TensorError
 pub fn Tensor::neg(Self) -> Self
 pub fn Tensor::norm_value(Self) -> Double
@@ -193,6 +197,7 @@ pub fn Tensor::unbind(Self, axis? : Int32) -> Array[Self] raise TensorError
 pub fn Tensor::unsqueeze(Self, Int32) -> Self raise TensorError
 pub fn Tensor::variance(Self, axis? : Int32, correction? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::view(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Tensor::write_bytes_le(Self, FixedArray[Byte], offset? : Int32) -> Unit raise TensorError
 
 // Type aliases
 

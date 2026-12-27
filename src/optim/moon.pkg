@@ -1,6 +1,8 @@
 import {
   "ZSeanYves/tensail",
   "ZSeanYves/tensail/nn",
+  "ZSeanYves/tensail/safetensors",
+  "moonbitlang/core/string",
   "moonbitlang/core/math",
   "moonbitlang/core/int",
 }

@@ -6,6 +6,13 @@ import {
   "moonbitlang/core/random",
 }
 
+#cfg(target="native")
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+  "ZSeanYves/tensail/safetensors",
+}
+
 import {
   "moonbitlang/core/bench",
 } for "wbtest"

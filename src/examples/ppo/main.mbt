@@ -100,7 +100,7 @@ fn minibatch(
 }
 
 ///|
-fn train(seed : UInt64) -> Unit raise TensorError {
+fn train(seed : UInt64) -> Agent raise TensorError {
   let rng = @ts.generator(seed)
   let net = agent(4, 64, 2, rng)
   let mut state = reset(rng)
@@ -131,11 +131,50 @@ fn train(seed : UInt64) -> Unit raise TensorError {
   println(
     "100 independent evaluation starts, mean return \{baseline} -> \{final_score}",
   )
+  net
 }
 
 ///|
+let seeds : ReadOnlyArray[UInt64] = [7UL, 23UL, 257UL]
+
+///|
+#cfg(not(target="native"))
 fn main {
-  for seed in [7UL, 23UL, 257UL] {
-    try! train(seed)
+  for seed in seeds {
+    ignore(try! train(seed))
+  }
+}
+
+///|
+/// Emit the actor in torch.nn.Sequential key order. No file is created unless
+/// an existing output directory is supplied. Existing weights are preserved.
+#cfg(target="native")
+async fn main {
+  let destination = match @env.args() {
+    [_] => None
+    [_, "--export-dir", dir] => Some(dir)
+    _ => {
+      println("Usage: ppo [--export-dir DIRECTORY]")
+      @env.exit(2)
+    }
+  }
+  for seed in seeds {
+    let net = train(seed)
+    if destination is Some(dir) {
+      let params = net.encoder.parameters() + net.policy.parameters()
+      let names = [
+        "0.weight", "0.bias", "2.weight", "2.bias", "4.weight", "4.bias",
+      ]
+      let weights = Map([])
+      for i, p in params {
+        weights[names[i]] = p.value(mode=Eval)
+      }
+      let bytes = @safetensors.encode(weights, metadata={ "format": "pt" })
+      @fs.write_binary(
+        "\{dir}/actor-\{seed}.safetensors",
+        bytes,
+        create_mode=CreateNew,
+      )
+    }
   }
 }

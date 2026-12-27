@@ -118,3 +118,47 @@ test "sgd momentum and Nesterov, learning rate changes preserve velocity" {
   ignore(opt.step(x.value().square().backward()))
   close(x.value(), [1.14])
 }
+
+///|
+test "SafeTensors restart preserves all optimizer rules, rates and moments" {
+  let a = @nn.Parameter(@tensail.tensor([1.0, -2.0], [2], dtype=F64))
+  for
+    opt in [
+      @optim.sgd([a], lr=0.1),
+      @optim.sgd([a], lr=0.05, momentum=0.8, nesterov=true, weight_decay=0.03),
+      @optim.adam([a], lr=0.01, beta1=0.7, beta2=0.9, weight_decay=0.005),
+      @optim.adamw([a], lr=0.01, eps=1.0e-6, weight_decay=0.1),
+    ] {
+    ignore(opt.step(a.value().square().sum().backward()))
+    opt.set_learning_rate(0.003)
+    let data = opt.checkpoint()
+    let b = @nn.Parameter(@tensail.zeros([2], dtype=F64))
+    let restored = @optim.restore([b], data)
+    assert_eq(restored.step_count(), 1)
+    assert_eq(restored.learning_rate(), opt.learning_rate())
+    assert_eq(b.value().to_array(), a.value().to_array())
+    for _ in 0..<3 {
+      ignore(opt.step(a.value().shift(-0.3).square().sum().backward()))
+      ignore(restored.step(b.value().shift(-0.3).square().sum().backward()))
+      assert_eq(a.value().to_array(), b.value().to_array())
+    }
+  }
+}
+
+///|
+test "a damaged checkpoint does not replace previously loaded parameters" {
+  let p = @nn.Parameter(@tensail.scalar(3))
+  let q = @nn.Parameter(@tensail.scalar(4))
+  let prior = p.value().add(q.value()).backward()
+  let data = @optim.adam([p, q]).checkpoint()
+  let archive = @safetensors.decode(data)
+  archive.tensors["param.0"] = @tensail.scalar(5)
+  archive.tensors["second.1"] = @tensail.scalar(-1)
+  let damaged = @safetensors.encode(archive.tensors, metadata=archive.metadata)
+  assert_true(rejected(() => @optim.restore([p, q], damaged)))
+  assert_true(rejected(() => @optim.restore([p], data)))
+  assert_true(rejected(() => @optim.restore([q, p], data[:16])))
+  assert_eq(p.value().item(), 3)
+  assert_eq(prior.get(p.value()).item(), 1)
+  assert_eq(prior.get(q.value()).item(), 1)
+}

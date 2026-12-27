@@ -1,0 +1,30 @@
+// Generated file, DON'T EDIT IT
+package "ZSeanYves/tensail/safetensors"
+
+import {
+  "ZSeanYves/tensail",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn decode(BytesView) -> Archive raise FormatError
+
+pub fn encode(Map[String, @tensail.Tensor], metadata? : Map[String, String]) -> Bytes raise FormatError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror FormatError {
+  InvalidHeader(String)
+  InvalidTensor(String)
+  UnsupportedDType(String)
+}
+
+// Types and methods
+pub struct Archive {
+  tensors : Map[String, @tensail.Tensor]
+  metadata : Map[String, String]
+}
+
+// Type aliases
+
+// Traits
