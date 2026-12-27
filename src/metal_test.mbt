@@ -317,6 +317,7 @@ test "short attention keeps scores on chip unless a caller needs them" {
       (1, 31, 32),
       (3, 257, 64),
       (8, 513, 128),
+      (8, 2047, 32),
       (1, 2048, 64),
     ] {
     let g = @tensail.Graph()

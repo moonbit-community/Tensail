@@ -119,9 +119,12 @@ static void *make_compute(const uint8_t *text, size_t len, const int32_t *bindin
                                                      encoding:NSUTF8StringEncoding];
             TensailCompute *step = [TensailCompute new];
             step.pipeline = compile(source, error, capacity);
-            if (!step.pipeline || threads <= 0 ||
-                (NSUInteger)threads > step.pipeline.maxTotalThreadsPerThreadgroup)
+            if (!step.pipeline) return NULL;
+            if (threads <= 0 || (NSUInteger)threads > step.pipeline.maxTotalThreadsPerThreadgroup ||
+                step.pipeline.staticThreadgroupMemoryLength > tensail_device.maxThreadgroupMemoryLength) {
+                report(error, capacity, @"Kernel exceeds device threadgroup limits");
                 return NULL;
+            }
             step.bindings = [NSData dataWithBytes:bindings length:count * sizeof(int32_t)];
             step.groups = groups;
             step.threads = threads;

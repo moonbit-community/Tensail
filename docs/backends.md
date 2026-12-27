@@ -139,6 +139,18 @@ TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
 ```
 
 The forced threshold is for coverage. Leave it unset for normal use.
+To check GPU memory accesses and threadgroup limits, run the same suite
+with [Metal Shader Validation](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-shader-usage).
+The validation layer instruments shaders, so keep it out of timed runs.
+
+```sh
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 \
+  MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 \
+  TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
+  TENSAIL_METAL_MIN_DIM=1 TENSAIL_TEST_BACKEND=Metal \
+  moon test --target native --release --deny-warn
+```
+
 Compare resident, unfused and full round-trip timings with the default threshold.
 
 ```sh

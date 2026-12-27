@@ -68,6 +68,8 @@ flowchart TD
 | 矩阵乘法 | [MPSMatrixMultiplication](https://developer.apple.com/documentation/metalperformanceshaders/mpsmatrixmultiplication) 处理等批次矩阵。右侧共享且左侧无需转置时可把批次折叠到行数 | 两侧批次独立广播时用[分块着色器](../src/metal_matmul.mbt)，每块 16×16。内维为零直接填零 |
 | 短查询注意力 | [识别](../src/metal_attention.mbt) `q.matmul(k, transpose_b=true).scale(s).softmax().matmul(v)`，每个查询使用一个线程组，分数行最多占 8 KiB 线程组内存 | 批次形状必须一致，Q、K、V 的头宽相等且为 32、64、128 之一。每组 1–8 个查询，总查询数至多 64，键数 1–2048。中间值被反向或额外输出读取时仍保留原算子 |
 
+短查询内核的每个线程组先保存分数，再读取每个权重并累加对应的值向量。所有线程完成读取后，通过一次线程组屏障把分数区交给向量归约使用。最长一行的工作区为 8 KiB，加上最多 2 KiB 的归约暂存，合计 10 KiB。编译时同时检查管线的[静态线程组内存](https://developer.apple.com/documentation/metal/mtlcomputepipelinestate/staticthreadgroupmemorylength)与[设备上限](https://developer.apple.com/documentation/metal/mtldevice/maxthreadgroupmemorylength)，超过限制就返回 `DeviceError`。
+
 通用 MPS 路径保留矩阵乘法边界。短查询优化只覆盖上表中的精确表达式。带掩码、因果约束、dropout 的 [`nn` 注意力](../src/nn/attention.mbt)维持原有行为。设备内核没有把任意用户函数翻译成着色器，也没有隐式捕获 `nn.Module`。
 
 [主机计划](../src/cpu_chain.mbt)对未跟踪输入另用一个简单规则。至少 512 个元素、前一结果只有一个用户、下一项沿左操作数接续且形状相同的算术链，按连续的逻辑区段处理。两个写入区域交替使用，一边是最终数组，一边最多 2048 个元素，F32 为 8 KiB，F64 为 16 KiB。广播、偏移和负步长都按已有布局解释。与就地覆盖同一数组的实验相比，分离读写区域有利于本机编译器向量化。macOS Native 的平滑激活也借助[分块 vForce 调用](../src/cpu_native.mbt)，其余目标保留 MoonBit 实现。

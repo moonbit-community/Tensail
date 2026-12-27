@@ -60,6 +60,9 @@ fn Step::attention_shader(self : Step, plan : Plan, dims : GemmShape) -> Shader 
   let { m, n, k, batch, .. } = dims
   let threads = if n >= 512 { 512 } else { 256 }
   let stripes = threads / (k / 4)
+  // Scores die before the cross-thread reduction. Share one aligned
+  // workspace, including when instrumentation adds threadgroup storage.
+  let workspace = threads.max((n + 3) / 4)
   let vector = if k == 32 {
     "float"
   } else if k == 64 {
@@ -79,7 +82,8 @@ fn Step::attention_shader(self : Step, plan : Plan, dims : GemmShape) -> Shader 
     $|kernel void tensail(\{metal_arguments(3)}, uint row [[threadgroup_position_in_grid]],
     $|    uint tid [[thread_index_in_threadgroup]], uint lanes [[threads_per_simdgroup]]) {
     $|    uint base = (row / \{m}u) * \{n * k}u;
-    $|    threadgroup float scores[\{n}];
+    $|    threadgroup float4 sums[\{workspace}];
+    $|    threadgroup float *scores = (threadgroup float *)sums;
     $|    threadgroup float partial[\{threads}];
     $|    device const \{vector} *q = (device const \{vector} *)(a0 + row * \{k}u);
     $|    device const \{vector} *key = (device const \{vector} *)(a1 + base);
@@ -105,7 +109,8 @@ fn Step::attention_shader(self : Step, plan : Plan, dims : GemmShape) -> Shader 
     $|    device const float4* values = (device const float4*)(a2 + base);
     $|    for (uint j = tid / \{k/4}u; j < \{n}u; j += \{stripes}u)
     $|        acc = fma(scores[j] * inv, values[j * \{k/4}u + d], acc);
-    $|    threadgroup float4 sums[\{threads}];
+    $|    // All SIMD groups must finish reading scores before repurposing them.
+    $|    threadgroup_barrier(mem_flags::mem_threadgroup);
     $|    sums[tid] = acc;
     $|    threadgroup_barrier(mem_flags::mem_threadgroup);
     $|    if (tid < \{k/4}u) {
