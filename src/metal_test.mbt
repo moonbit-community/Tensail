@@ -413,3 +413,52 @@ test "a second argument may replace a temporary while live reshape aliases stay 
   compare_metal(temp, [input])
   compare_metal(p, [input])
 }
+
+///|
+test "non-finite values retain eager softmax and rectifier semantics" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let g = @tensail.Graph()
+  let x = g.input([4, 3])
+  let p = g.compile([x.softmax(), x.log_softmax(), x.relu()])
+  let neg = @double.neg_infinity
+  let v = @tensail.tensor(
+    [
+      neg, 0, 1, neg, neg, neg, 1, @double.infinity, -1, 1, @double.not_a_number,
+      3,
+    ],
+    x.shape(),
+  )
+  let d = v.to_metal()
+  let baseline = p.run([v])
+  for fuse in [true, false] {
+    for i, output in p.metal(fuse~).run([d]) {
+      let want = baseline[i].to_array()
+      for j, a in output.download().to_array() {
+        let b = want[j]
+        if b.is_nan() {
+          assert_true(a.is_nan())
+        } else if b.is_inf() {
+          assert_eq(a, b)
+        } else {
+          assert_true((a - b).abs() < 1.0e-6)
+        }
+      }
+    }
+  }
+}
+
+///|
+test "finite normalization handles overflow of differences and squared residuals" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let g = @tensail.Graph()
+  let x = g.input([3, 4])
+  let p = g.compile([x.layer_norm([4]), x.rms_norm([4])])
+  let t = @tensail.tensor(
+    [
+      3.0e38, -3.0e38, 1.0e38, 0, -2.5e38, 2.5e38, -2.5e38, 2.5e38, 1.0e38, 1.0e38,
+      1.0e38, 1.0e38,
+    ],
+    x.shape(),
+  )
+  compare_metal(p, [t])
+}

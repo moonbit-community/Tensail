@@ -9,7 +9,8 @@ fn assert_close(
   for i, got in actual.to_array() {
     let want = expected[i]
     assert_true(
-      got == want || (got - want).abs() <= atol + rtol * want.abs(),
+      got == want ||
+      (want.is_finite() && (got - want).abs() <= atol + rtol * want.abs()),
       msg="element \{i}: got \{got}, expected \{want}",
     )
   }

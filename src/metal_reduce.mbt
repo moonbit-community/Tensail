@@ -220,7 +220,9 @@ fn Step::merge_shader(self : Step, plan : Plan, rows : Int32) -> Shader {
 ///|
 /// Shift by a nearby sample before the mean to retain small residuals on
 /// large offsets. A centered second moment avoids subtracting two nearly
-/// equal squares. Rescale only if the Float32 sum of squares overflows.
+/// equal squares. On overflow, repeat from the original values. Dividing
+/// by 2^84 is exact for large inputs and bounds each centered difference
+/// by 2^45. Summing its square over at most 2^31 values stays below 2^121.
 fn Step::norm_shader(
   self : Step,
   plan : Plan,
@@ -271,36 +273,29 @@ fn Step::norm_shader(
     let source =
       $|uint base = row * \{width}u;
       $|\{storage}
-      $|float anchor = \{anchor};
-      $|float sum = 0.0f;
-      $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
-      $|    float v = load_at(base + j\{params}) - anchor;
-      $|    \{value} = v;
-      $|    sum += v;
-      $|}
-      $|float mean = \{mean};
-      $|float acc = 0.0f;
-      $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
-      $|    float d = \{value} - mean;
-      $|    \{value} = d;
-      $|    acc += d * d;
-      $|}
-      $|float squares = block_sum(acc, tid, lanes, partial);
+      $|float squares = 0.0f, scale = 1.0f;
       $|float eps = \{metal_literal(eps)};
-      $|float scale = 1.0f;
-      $|if (isinf(squares)) {
-      $|    float peak = 0.0f;
-      $|    for (uint j = tid; j < \{width}u; j += \{threads}u)
-      $|        peak = max(peak, abs(\{value}));
-      $|    scale = block_max(peak, tid, lanes, partial);
-      $|    eps = (eps / scale) / scale;
-      $|    acc = 0.0f;
+      $|#pragma unroll
+      $|for (uint pass = 0; pass < 2; ++pass) {
+      $|    float factor = pass == 0 ? 1.0f : 0x1p-84f;
+      $|    float anchor = \{anchor} * factor;
+      $|    float sum = 0.0f;
       $|    for (uint j = tid; j < \{width}u; j += \{threads}u) {
-      $|        float d = \{value} / scale;
+      $|        float v = load_at(base + j\{params}) * factor - anchor;
+      $|        \{value} = v;
+      $|        sum += v;
+      $|    }
+      $|    float mean = \{mean};
+      $|    float acc = 0.0f;
+      $|    for (uint j = tid; j < \{width}u; j += \{threads}u) {
+      $|        float d = \{value} - mean;
       $|        \{value} = d;
       $|        acc += d * d;
       $|    }
       $|    squares = block_sum(acc, tid, lanes, partial);
+      $|    if (isfinite(squares) || pass == 1) break;
+      $|    scale = 0x1p84f;
+      $|    eps = (eps / scale) / scale;
       $|}
       $|float inv = precise::rsqrt(squares / float(\{width}u) + eps);
       $|\{store}
