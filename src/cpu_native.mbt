@@ -106,13 +106,13 @@ fn vector_kernel(
     let offset = x.layout.offset
     match x.buf {
       Singles(values) => {
-        let out = FixedArray::make(n, 0.0F)
+        let out = raw_floats(n)
         if vector_f32(f32, values, out, offset, n) {
           return dense(Singles(out), x.layout.shape)
         }
       }
       Doubles(values) => {
-        let out = FixedArray::make(n, 0.0)
+        let out = raw_doubles(n)
         if vector_f64(f64, values, out, offset, n) {
           return dense(Doubles(out), x.layout.shape)
         }
@@ -159,3 +159,11 @@ extern "c" fn metal_threshold() -> Int32 = "tensail_metal_threshold"
 
 ///|
 extern "c" fn metal_count(fallback : Bool) -> Int64 = "tensail_metal_count"
+
+///|
+/// MoonBit's own raw numeric arrays have normal runtime ownership. Only
+/// fully overwriting kernels may use them. They contain no reference slots.
+extern "c" fn raw_floats(length : Int32) -> FixedArray[Float] = "moonbit_make_float_array_raw"
+
+///|
+extern "c" fn raw_doubles(length : Int32) -> FixedArray[Double] = "moonbit_make_double_array_raw"

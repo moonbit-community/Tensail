@@ -3,6 +3,18 @@
 priv trait Real: Add + Sub + Mul + Div + Compare {
   fn widen(Self) -> Double
   fn narrow(Double) -> Self
+  // Every slot must be written before an output is read or published.
+  fn unsafe_output(Int32) -> FixedArray[Self]
+}
+
+///|
+impl Real for Float with fn unsafe_output(n) {
+  raw_floats(n)
+}
+
+///|
+impl Real for Double with fn unsafe_output(n) {
+  raw_doubles(n)
 }
 
 ///|
@@ -56,7 +68,7 @@ fn[T : Real] zip_kernel(
   let (na, sa) = a.run()
   let (nb, sb) = b.run()
   let block = na.min(nb)
-  let out = FixedArray::make(n, T::narrow(0.0))
+  let out = T::unsafe_output(n)
   // Both layouts cover the same logical shape. A joint run stays inside
   // each backing allocation. Only the fresh output view is writable here.
   let lhs = x.mut_view()
@@ -202,7 +214,7 @@ fn[T : Real] map_kernel(
   f : (Double) -> Double,
 ) -> FixedArray[T] {
   let (block, stride) = a.run()
-  let out = FixedArray::make(a.len, T::narrow(0.0))
+  let out = T::unsafe_output(a.len)
   let input = x.mut_view()
   let dest = out.mut_view()
   for base = 0; base < a.len; base = base + block {
@@ -242,7 +254,7 @@ fn[T : Real] scalar_kernel(
   layout : Layout,
   op : ScalarOp,
 ) -> FixedArray[T] {
-  let out = FixedArray::make(layout.len, T::narrow(0.0))
+  let out = T::unsafe_output(layout.len)
   let src = x.mut_view()
   let dst = out.mut_view()
   let (block, stride) = layout.run()

@@ -23,9 +23,9 @@ fn[T : Real] adam_kernel(
   c : AdamCoefficients,
 ) -> (FixedArray[T], FixedArray[T], FixedArray[T]) {
   let n = w.length()
-  let weights = FixedArray::make(n, T::narrow(0.0))
-  let first = FixedArray::make(n, T::narrow(0.0))
-  let second = FixedArray::make(n, T::narrow(0.0))
+  let weights = T::unsafe_output(n)
+  let first = T::unsafe_output(n)
+  let second = T::unsafe_output(n)
   let dst = weights.mut_view()
   let means = first.mut_view()
   let variances = second.mut_view()

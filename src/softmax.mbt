@@ -8,7 +8,7 @@ fn[T : Real] shift_rows(
   n : Int32,
   width : Int32,
 ) -> FixedArray[T] {
-  let result = FixedArray::make(n, T::narrow(0.0))
+  let result = T::unsafe_output(n)
   let src = input.mut_view()
   let dst = result.mut_view()
   for base = 0; base < n; base = base + width {

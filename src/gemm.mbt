@@ -9,7 +9,8 @@ pub(all) enum BlasBackend {
 
 ///|
 /// Same call boundary for every backend. Offsets and leading dimensions are
-/// in elements. The output starts zeroed and the input matrices may alias.
+/// in elements. Input matrices may alias. Portable GEMM adds to zeroed
+/// storage, while BLAS and Metal overwrite every output element.
 type Gemm[T] = (
   FixedArray[T],
   FixedArray[T],
@@ -175,9 +176,18 @@ fn matrix_product(x : Tensor, y : Tensor) -> Tensor raise TensorError {
   }
   let shape = batch + [m, n]
   let len = checked_numel(shape)
-  let out = Buffer::filled(len, 0.0, x.dtype())
   if len == 0 || k == 0 {
-    return dense(out, shape)
+    return zeros(shape, dtype=x.dtype())
+  }
+  // GEMM with beta=0 overwrites the whole matrix. The portable kernel
+  // accumulates into the destination and therefore still needs zeros.
+  let out = if blas_backend == Portable {
+    Buffer::filled(len, 0.0, x.dtype())
+  } else {
+    match x.dtype() {
+      F32 => Singles(raw_floats(len))
+      F64 => Doubles(raw_doubles(len))
+    }
   }
   let a = x.matrix(batch)
   let b = y.matrix(batch)

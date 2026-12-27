@@ -10,7 +10,7 @@ fn[T : Real] normalize_rows(
   eps : Double,
   center : Bool,
 ) -> (FixedArray[T], FixedArray[Double]) {
-  let out = FixedArray::make(width * rows, T::narrow(0.0))
+  let out = T::unsafe_output(width * rows)
   let scale = FixedArray::make(rows, 0.0)
   let src = input.mut_view()
   let dst = out.mut_view()
@@ -44,7 +44,7 @@ fn[T : Real] normalize_grad(
   width : Int32,
   center : Bool,
 ) -> FixedArray[T] {
-  let out = FixedArray::make(y.length(), T::narrow(0.0))
+  let out = T::unsafe_output(y.length())
   for row, inv in scale {
     let base = row * width
     let mut mean = 0.0

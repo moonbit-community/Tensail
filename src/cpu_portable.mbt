@@ -61,3 +61,13 @@ fn metal_threshold() -> Int32 {
 fn metal_count(_fallback : Bool) -> Int64 {
   0L
 }
+
+///|
+fn raw_floats(length : Int32) -> FixedArray[Float] {
+  FixedArray::make(length, 0.0F)
+}
+
+///|
+fn raw_doubles(length : Int32) -> FixedArray[Double] {
+  FixedArray::make(length, 0.0)
+}
