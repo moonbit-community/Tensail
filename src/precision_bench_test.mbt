@@ -124,3 +124,43 @@ test "irregular BF16 resident products" (b : @bench.T) {
     bench_prepacked(b, "\{m}x\{n}x\{k}", plan, x, w)
   }
 }
+
+///|
+#cfg(target="native")
+test "cached attention decode" (b : @bench.T) {
+  guard @tensail.metal_compact_available() else { return }
+  for (m, n) in [(1, 2048), (8, 1024)] {
+    let q = try! bench_input(8 * m, 64).reshape([8, m, 64])
+    let k = try! bench_input(8 * n, 64).reshape([8, n, 64])
+    let args = [q, k, k.flip(-2)]
+    let graph = try! @tensail.capture(args, xs => {
+      [
+        xs[0]
+        .scale(0.125)
+        .matmul(xs[1].t())
+        .causal_softmax(diagonal=n - m)
+        .matmul(xs[2]),
+      ]
+    })
+    for
+      (name, p) in [
+        ("f32", graph),
+        ("f16", try! graph.autocast(F16)),
+        ("bf16", try! graph.autocast(BF16)),
+      ] {
+      for fuse in [false, true] {
+        let program = try! p.metal(fuse~, compact=[1, 2])
+        let formats = program.input_dtypes()
+        let data = Array::makei(3, i => try! args[i].cast(formats[i]).to_metal())
+        let summary = program.summary()
+        let label = "\{name} \{m}x\{n} fuse=\{fuse}"
+        println(
+          "\{label} steps \{summary.steps} scratch \{summary.scratch_bytes}",
+        )
+        b.keep(try! program.run(data))
+        b.keep(try! program.run(data))
+        b.bench(name=label, () => b.keep(try! program.run(data)))
+      }
+    }
+  }
+}

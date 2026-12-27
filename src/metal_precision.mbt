@@ -1,26 +1,43 @@
 ///|
+/// Round to nearest, ties to even. Do not round a NaN to infinity.
+/// Use the same operation in standalone packing and fused attention.
+const METAL_BFLOAT : String =
+  #|inline ushort pack_bf(float x) {
+  #|    uint bits = as_type<uint>(x);
+  #|    uint upper = bits >> 16;
+  #|    bool nan = (bits & 0x7fffffffu) > 0x7f800000u;
+  #|    return nan ? ushort((upper & 0x8000u) | 0x7fc0u)
+  #|               : ushort((bits + 0x7fffu + (upper & 1u)) >> 16);
+  #|}
+  #|inline float round_bf(float x) { return as_type<float>(uint(pack_bf(x)) << 16); }
+
+///|
+/// A private packed operand can be rounded in registers. Never move
+/// this conversion across a scaling operation or a reduction.
+fn DType::metal_rounded(self : DType, x : String) -> String {
+  match self {
+    BF16 => "round_bf(\{x})"
+    F16 => "float(half(\{x}))"
+    F32 => x
+    F64 => abort("Metal does not support Float64")
+  }
+}
+
+///|
 /// Keep BF16 as raw words so the tiled kernel also works without native
 /// bfloat support in the Metal shading language.
 fn Half::pack_shader(self : Half, size : Int32) -> Shader {
   let (storage, convert) = match self {
-    Binary16 => ("half", "out[i] = half(x[i]);")
-    BFloat16 => {
-      // Round to nearest, ties to even. Do not round a NaN to infinity.
-      let body =
-        #|uint bits = as_type<uint>(x[i]);
-        #|    uint upper = bits >> 16;
-        #|    bool nan = (bits & 0x7fffffffu) > 0x7f800000u;
-        #|    out[i] = nan ? ushort((upper & 0x8000u) | 0x7fc0u)
-        #|                 : ushort((bits + 0x7fffu + (upper & 1u)) >> 16);
-      ("ushort", body)
-    }
+    Binary16 => ("half", "half")
+    BFloat16 => ("ushort", "pack_bf")
   }
   let source =
     $|\{METAL_PRELUDE}
+    $|\{METAL_BFLOAT}
     $|kernel void tensail(device const float *x [[buffer(0)]],
     $|    device \{storage} *out [[buffer(1)]], uint i [[thread_position_in_grid]]) {
     $|    if (i >= \{size}u) return;
-    $|    \{convert}
+    $|    out[i] = \{convert}(x[i]);
     $|}
   { source, groups: (size - 1) / 256 + 1, threads: 256, }
 }
@@ -43,15 +60,17 @@ fn DType::metal_operand(
   self : DType,
   i : Int32,
   index : String,
+  width~ : Int32 = 1,
 ) -> (String, String) {
+  let suffix = if width == 1 { "" } else { width.to_string() }
   let x = "a\{i}[\{index}]"
   let (storage, load) = match self {
-    F16 => ("half", "float(\{x})")
-    BF16 => ("ushort", "as_type<float>(uint(\{x}) << 16)")
+    F16 => ("half", "float\{suffix}(\{x})")
+    BF16 => ("ushort", "as_type<float\{suffix}>(uint\{suffix}(\{x}) << 16)")
     F32 => ("float", x)
     F64 => abort("Metal does not support Float64")
   }
-  ("device const \{storage} *a\{i} [[buffer(\{i})]]", load)
+  ("device const \{storage}\{suffix} *a\{i} [[buffer(\{i})]]", load)
 }
 
 ///|

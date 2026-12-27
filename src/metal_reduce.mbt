@@ -26,6 +26,17 @@ fn metal_collective(threads : Int32, maximum : Bool) -> String {
 }
 
 ///|
+fn row_threads(width : Int32) -> Int32 {
+  if width <= 64 {
+    32
+  } else if width <= 256 {
+    64
+  } else {
+    256
+  }
+}
+
+///|
 fn Step::row_shader(
   self : Step,
   plan : Plan,
@@ -34,7 +45,7 @@ fn Step::row_shader(
   body : (String, Int32) -> String,
   overwrite? : Int32,
 ) -> Shader {
-  let threads = if width <= 64 { 32 } else if width <= 256 { 64 } else { 256 }
+  let threads = row_threads(width)
   let input = plan.nodes[self.root].args[0]
   let (head, params, args) = self.load_function(plan, input, overwrite?)
   let source =
@@ -151,6 +162,28 @@ fn row_storage(width : Int32, threads : Int32) -> (String, String) {
 }
 
 ///|
+/// Compare as a difference so even the extreme diagonals cannot overflow.
+fn Normalization::metal_score(
+  self : Normalization,
+  shape : Array[Int32],
+  x : String,
+) -> String {
+  guard self is Causal(diagonal) else { return x }
+  let queries = shape[shape.length() - 2]
+  let d = "as_type<int>(\{diagonal.reinterpret_as_uint()}u)"
+  "int(j) - int(row % \{queries}u) <= \{d} ? \{x} : -INFINITY"
+}
+
+///|
+fn Normalization::metal_inverse(self : Normalization) -> String {
+  if self is (Causal(_) | Masked) {
+    "total == 0.0f ? 0.0f : 1.0f / total"
+  } else {
+    "1.0f / total"
+  }
+}
+
+///|
 /// Store a bounded number of logits per thread. Wider rows spill to
 /// the output. Compute each exponential only once.
 fn Step::softmax_shader(
@@ -164,20 +197,11 @@ fn Step::softmax_shader(
   let width = if shape.is_empty() { 1 } else { shape[shape.length() - 1] }
   self.row_shader(plan, size / width, width, overwrite?, (params, threads) => {
     let (storage, value) = row_storage(width, threads)
-    let load = "load_at(base + j\{params})"
-    let load = if kind is Causal(diagonal) {
-      let queries = shape[shape.length() - 2]
-      let d = "as_type<int>(\{diagonal.reinterpret_as_uint()}u)"
-      "int(j) - int(row % \{queries}u) <= \{d} ? \{load} : -INFINITY"
-    } else {
-      load
-    }
+    let load = kind.metal_score(shape, "load_at(base + j\{params})")
     let (save, normalizer, answer) = if kind is LogProbabilities {
       ("shifted", "log(total)", "\{value} - normalizer")
-    } else if kind is (Causal(_) | Masked) {
-      ("weight", "total == 0.0f ? 0.0f : 1.0f / total", "\{value} * normalizer")
     } else {
-      ("weight", "1.0f / total", "\{value} * normalizer")
+      ("weight", kind.metal_inverse(), "\{value} * normalizer")
     }
     let source =
       $|uint base = row * \{width}u;
