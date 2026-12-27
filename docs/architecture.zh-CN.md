@@ -2,7 +2,7 @@
 
 Tensail 要解决的第一个问题是让 MoonBit 程序能完成一次可信的训练更新。从环境读入一批观测，执行策略和价值网络，按整数动作取出对数概率，让两个损失的梯度在共享层汇合，最后更新参数并保存状态。这条路径会同时暴露张量布局、数值精度、广播反向、参数身份和小批次延迟的问题。
 
-本文中的外部源码链接固定到调研时读取的提交。文末列出尚未解决的约束。测量条件、原始命令与局限见[性能与训练验证](benchmarks.zh-CN.md)。
+本文中的外部源码链接固定到调研时读取的提交。文末列出尚未解决的约束。即时执行的测量条件、原始命令与局限见[性能与训练验证](benchmarks.zh-CN.md)。固定形状的[计算图、Metal 后端与内存复用](gpu.zh-CN.md)以及[设备实测](gpu-benchmarks.zh-CN.md)单独记录。
 
 ## 先看 MoonBit 现有实现
 
@@ -10,7 +10,7 @@ Tensail 要解决的第一个问题是让 MoonBit 程序能完成一次可信的
 | --- | --- | --- |
 | walkzzz/torch | [Tensor](https://github.com/walkzzz/torch.mbt/blob/1dd6d10b6349c8b5333cc0c948040ef2ca33985f/tensor/tensor.mbt#L11-L41) 的主数据字段是 `Array[Double]`，构造时按 dtype 转值。[矩阵乘法](https://github.com/walkzzz/torch.mbt/blob/1dd6d10b6349c8b5333cc0c948040ef2ca33985f/ops/matmul.mbt#L176-L209) 有专用的二维路径，[梯度累加](https://github.com/walkzzz/torch.mbt/blob/1dd6d10b6349c8b5333cc0c948040ef2ca33985f/tensor/autograd.mbt#L47-L88) 写入张量相关的可变状态。 | 这套接口适合快速搭建网络。面向 BLAS 的 F32 输入需要能直接借用的连续 Float 缓冲区。保留数值上的 F32 舍入无法降低 Double 数组的存储成本。 |
 | MoonBitStack / moonvec | [matmul](https://github.com/moonbitstack/moonvec/blob/4919532aad34232b27afd1134069554dfd6025c0/src/dot.mbt#L11-L71) 处理向量提升、广播和布局，[exec_matmul](https://github.com/moonbitstack/moonvec/blob/4919532aad34232b27afd1134069554dfd6025c0/src/simd.mbt#L143-L175) 在内层循环中通过通用数值读写和二元运算处理多种类型。 | 复用 NumPy 风格的形状规则。把物理精度的选择移到热循环外，让编译器看到固定类型数组。 |
-| MoonBitStack / moonjax、moonggml | [moonjax 张量](https://github.com/moonbitstack/moonjax/blob/0d8a25a7b3ac19b4bd0e78093f764fc1d832bb04/src/spec/tensor.mbt#L81-L90) 区分立即值、符号和追踪状态，[图降级路径](https://github.com/moonbitstack/moonjax/blob/0d8a25a7b3ac19b4bd0e78093f764fc1d832bb04/src/jit/lower.mbt#L359-L385) 会尝试把程序交给 ggml。moonggml 的 [CPU 矩阵内核](https://github.com/moonbitstack/moonggml/blob/3178a632b7b92f4ee5c3a7a3f4bdb4729e83e700/src/cpu/matmul.mbt#L13-L63) 和 [WGPU 算子支持表](https://github.com/moonbitstack/moonggml/blob/3178a632b7b92f4ee5c3a7a3f4bdb4729e83e700/src/wgpu/backend.mbt#L64-L84) 各有支持范围。 | 多层编译结构利于整图调度。Tensail 先用动态图处理控制流变化频繁的采样和训练，直接测量单步开销。调用方可以看到当前 CPU 后端和实际 GPU 计数。 |
+| MoonBitStack / moonjax、moonggml | [moonjax 张量](https://github.com/moonbitstack/moonjax/blob/0d8a25a7b3ac19b4bd0e78093f764fc1d832bb04/src/spec/tensor.mbt#L81-L90) 区分立即值、符号和追踪状态，[图降级路径](https://github.com/moonbitstack/moonjax/blob/0d8a25a7b3ac19b4bd0e78093f764fc1d832bb04/src/jit/lower.mbt#L359-L385) 会尝试把程序交给 ggml。moonggml 的 [CPU 矩阵内核](https://github.com/moonbitstack/moonggml/blob/3178a632b7b92f4ee5c3a7a3f4bdb4729e83e700/src/cpu/matmul.mbt#L13-L63) 和 [WGPU 算子支持表](https://github.com/moonbitstack/moonggml/blob/3178a632b7b92f4ee5c3a7a3f4bdb4729e83e700/src/wgpu/backend.mbt#L64-L84) 各有支持范围。 | 多层编译结构利于整图调度。Tensail 用即时求导处理控制流变化频繁的计算，用显式固定形状图处理重复执行的部分。调用方可以看到当前 CPU 后端和实际 GPU 计数。 |
 | MoonBitStack / moondl、moonrl | [Linear](https://github.com/moonbitstack/moondl/blob/510c6ef2f5b9a47bfd206473ccfeb0505898804b/src/nn/linear.mbt#L80-L116) 展示层和数组的分工。[CartPole PPO 示例](https://github.com/moonbitstack/moonrl/blob/df2e3587c5bf7187bed13bf8f59a0248363b2120/src/examples/01-cartpole-ppo/main.mbt#L4-L21) 展示短轨迹与优势估计，[PpoAgent 的动作选择](https://github.com/moonbitstack/moonrl/blob/df2e3587c5bf7187bed13bf8f59a0248363b2120/src/algo/policy.mbt#L36-L70) 给出了贪心路径。 | 借鉴分包方式。将采样和评估分开，支持从 logits 采样、保存旧 log probability、反向计算联合目标，以及导出后由官方环境独立评估。 |
 
 这些观察只针对链接中的代码。不同库具有不同的算子范围、数据类型与图执行模型。[可复现对照](../benchmarks/peers/peer_bench_test.mbt)单独验证了一种稠密 CPU 矩阵乘法，不能据此给整个生态排名。
@@ -29,7 +29,11 @@ flowchart TD
   dist --> tensor
   safe --> tensor
   tensor --> portable[MoonBit 内核]
-  tensor --> ffi[Native / LLVM 同步借用]
+  tensor --> ffi[Native / LLVM 数组借用]
+  tensor --> graph[Graph / Plan]
+  graph --> portable
+  graph --> schedule[融合与存储规划]
+  schedule --> ffi
   ffi --> blas[Accelerate 或 OpenBLAS]
   ffi --> metal[可选 macOS Metal 插件]
 ```
@@ -68,9 +72,10 @@ PyTorch 的 [TensorImpl](https://github.com/pytorch/pytorch/blob/46732ab04d80d52
 | MoonBit | 编译到 Native、JS、Wasm、Wasm GC 或 LLVM。按 K 方向分块，内层顺序更新输出。转置右矩阵的临时面板最多 32 行，小批次可直接做点积。 |
 | macOS Native / LLVM | [cpu.c](../src/cpu.c) 运行时加载系统 Accelerate，优先使用 LP64 新接口，兼容旧 CBLAS 符号。连续的指数、对数、正弦、余弦与 tanh 可用 vForce。 |
 | Linux Native | 支持 glibc 2.34 及以上时动态查找 `libopenblas.so.0`。检查 [OpenBLAS 配置](https://www.openmathlib.org/OpenBLAS/docs/faq/) 并拒绝 ILP64，以免整数 ABI 不匹配。Windows、缺少库或不符合以上条件时保留 MoonBit 路径。 |
-| macOS 可选 Metal | [独立插件](../metal/sgemm.m) 仅处理满足阈值的 F32 GEMM。使用 MPSMatrixMultiplication，复制有效行、提交、等待成功后回写。命令失败时 CPU 重算，计数可以查询。 |
+| macOS 即时 GEMM | [同步入口](../metal/sgemm.m)处理满足阈值的 F32 GEMM。MPSMatrixMultiplication 复制有效行、提交、等待成功后回写。命令失败时 CPU 重算，计数可以查询。 |
+| macOS 图执行 | [图执行入口](../metal/graph.m)接收预编译步骤和驻留设备的数据。矩阵库与自定义着色器共享命令缓冲区，完成后才向调用者提供结果。图执行错误显式报告。 |
 
-[MoonBit FFI](https://docs.moonbitlang.com/en/latest/language/ffi.html) 的 `#borrow` 让原生函数在调用期间访问数组。插件不缓存 MoonBit 指针。同步等待是这里的所有权边界。PyTorch 的 [MPSStream](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/mps/MPSStream.mm#L127-L179) 可以区分不同同步方式，Candle 的 [Metal 设备和分配器](https://github.com/huggingface/candle/blob/e3e84bdddd7166561f862054a54a82fa49bde1b8/candle-core/src/metal_backend/device.rs#L197-L285) 管理设备缓冲区。长期在设备上执行链式运算需要处理队列、生命周期、驻留位置和同步。当前 Tensail 选择主机存储，逐次传输和等待的成本已经计入实测。小矩阵默认走 CPU。[后端配置与诊断](backends.md)给出启用和确认实际执行路径的方法。
+[MoonBit FFI](https://docs.moonbitlang.com/en/latest/language/ffi.html) 的 `#borrow` 让原生函数在调用期间访问数组。插件不缓存 MoonBit 指针。即时 GEMM 在借用结束前回写结果。设备图先把数据上传到独立缓冲区，再由用户持有的外部对象和在途命令共同维护其寿命。[后端配置与诊断](backends.md)给出启用和确认实际执行路径的方法。
 
 ### 复合算子如何使用同一套原语
 
@@ -82,7 +87,7 @@ PyTorch 的 [TensorImpl](https://github.com/pytorch/pytorch/blob/46732ab04d80d52
 
 ### 数值规则
 
-F32 的归约、前缀和及归一化统计量使用 Double 累加，再按输出精度舍入。方差采用中心化后的第二遍求和。LayerNorm 只需为每行额外保留一个逆标准差。F64 的 L2 范数用缩放避免中间平方上溢。F32 的矩阵累加精度由所选 GEMM 决定。不同后端的舍入顺序会有差异。
+主机 F32 的归约、前缀和及归一化统计量使用 Double 累加，再按输出精度舍入。方差采用中心化后的第二遍求和。LayerNorm 只需为每行额外保留一个逆标准差。F64 的 L2 范数用缩放避免中间平方上溢。F32 的矩阵累加精度由所选 GEMM 决定。不同后端的舍入顺序会有差异。
 
 [softmax 和 log-softmax](../src/probability.mbt) 先减去最大值，连续末轴用局部缓冲区完成归一化。直接从平移后的 logits 扣除对数和，避免先把极小修正加回大数再相减。分类损失以最后一轴为类别。回归损失要求预测和标签同形，防止把 `[B]` 和 `[B,1]` 默默广播到 `[B,B]`。
 
@@ -118,6 +123,6 @@ PyTorch 的 [autograd engine](https://github.com/pytorch/pytorch/blob/46732ab04d
 
 ## 当前边界与后续判断
 
-当前支持稠密实数张量与一阶反向模式。没有稀疏布局、半精度混合训练、二阶梯度、通用设备驻留、自动图融合或分布式执行。索引和维度使用 Int32，实际可分配大小还受目标运行时与可用内存限制。图编号、参数变更和随机流面向单个 MoonBit 运行时。验证结果受具体工具链、硬件与内核选择影响。
+当前支持稠密实数张量与一阶反向模式。显式图支持主机重放和部分算子融合，设备驻留限定单个 Metal 设备的 Float32 数据。尚无稀疏布局、半精度混合训练、二阶梯度、CUDA 或分布式执行。索引和维度使用 Int32，实际可分配大小还受目标运行时与可用内存限制。图编号、参数变更和随机流面向单个 MoonBit 运行时。验证结果受具体工具链、硬件与内核选择影响。
 
-若目标是小型强化学习，优先继续测量批量环境、策略推理、采样与训练更新各段的耗时。若目标变为长序列或大模型，应先测量注意力矩阵与卷积列展开的峰值占用，再决定引入分块算法或设备驻留。只有在能清楚规定跨设备复制、同步和保存值生命周期之后，才值得扩展公开设备接口。
+选择执行方式时，先测量实际形状下的主机时间、常驻设备时间与传输时间。短查询注意力已有专用内核，长序列、带掩码的注意力和卷积列展开仍需单独评估峰值占用。

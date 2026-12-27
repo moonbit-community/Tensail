@@ -5,9 +5,36 @@
 Tensail is a dense tensor and training library for MoonBit. It supports
 strided F32 and F64 tensors, first-order reverse-mode differentiation,
 neural network layers, policy distributions and checkpointable optimizers.
-The module depends only on MoonBit core.
+Fixed-shape plans run on the host and can compile to Metal on macOS.
+The MoonBit module depends only on core.
 
 **[Tensor guide](src/README.mbt.md) · [Backend setup](docs/backends.md) · [Architecture and source study (中文)](docs/architecture.zh-CN.md) · [Measurements (中文)](docs/benchmarks.zh-CN.md)**
+
+## Run a fixed-shape program
+
+```moonbit
+///|
+fn main {
+  let g = @tensail.Graph()
+  let x = g.input([2, 3])
+  let bias = g.input([3])
+  let p = g.compile([x.add(bias).scale(0.5).relu()])
+  let a = @tensail.arange(6).reshape([2, 3])
+  let b = @tensail.tensor([-1, 1, 2], [3])
+  println(p.run([a, b])[0].to_array())
+  if @tensail.metal_metrics() is Some(_) {
+    let program = p.metal()
+    let result = program.run([a.to_metal(), b.to_metal()])
+    println(result[0].download().to_array())
+  }
+}
+```
+
+Use the default import alias `@tensail` for this snippet. Compile outside
+the loop and keep inputs on the device for repeated work. See the
+[executable guide](src/README.mbt.md#fixed-shape-programs) for submission,
+symbolic gradients and composing updates. The [GPU design study](docs/gpu.zh-CN.md)
+and [M4 measurements](docs/gpu-benchmarks.zh-CN.md) are available in Chinese.
 
 ## Run a training example
 
@@ -122,19 +149,21 @@ the forward pass to obtain fresh gradients for the next step.
 - The native CPU path can load Accelerate on macOS or LP64 OpenBLAS on
   supported Linux systems. `TENSAIL_BLAS=off` selects portable kernels.
   JS, Wasm and Wasm GC also use the portable implementation.
-- The optional [Metal plugin](docs/backends.md) offloads large Float32
-  matrix products synchronously on a compatible Mac. Storage remains on
-  the host. Other operations execute on the CPU.
-- This is an early API. Shapes are checked at runtime. Indexing uses
-  Int32. The current scope excludes sparse storage, mixed-precision
-  training, higher-order gradients, graph compilation and distributed execution.
+- The optional [Metal plugin](docs/backends.md) supports synchronous offload
+  of large F32 matrix products and explicit device-resident F32 plans.
+  `Graph` covers a subset of the tensor API. It does not trace arbitrary
+  MoonBit code. Gradients, fusion and buffer reuse are [documented separately](docs/gpu.zh-CN.md).
+- This is an early API. Shapes are checked at runtime and each plan has
+  fixed input shapes. Indexing uses Int32. Sparse storage, mixed-precision
+  training, higher-order gradients, CUDA and distributed execution are outside
+  the current scope.
 
-On one Apple M4, a 256 × 256 Float32 matrix product took **25.61 µs** with
-Accelerate and **1.15 ms** with portable kernels. A complete PPO update
-at batch size 64 and hidden width 64 took **69.82 µs** with Accelerate,
-excluding environment interaction. These are medians of three benchmark
-means. [Reproduction details and slower cases](docs/benchmarks.zh-CN.md)
-include reductions, normalization, convolution and third-party comparisons.
+On one Apple M4, a 1024×4096 chain of five pointwise operations took
+**0.608 ms** on resident Metal inputs, **1.57 ms** including transfers
+and **1.75 ms** with a tiled host plan. A 64×64 two-layer network took
+**15.6 µs** on the CPU and **208 µs** on resident Metal inputs.
+See the [five-run measurements](docs/gpu-benchmarks.zh-CN.md) and
+[earlier eager and training comparisons](docs/benchmarks.zh-CN.md).
 
 ## Development
 

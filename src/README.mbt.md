@@ -106,3 +106,75 @@ test "reuse a lower triangular factor" {
   assert_true(a.matmul(x).sub(b).norm_value() < 1.0e-12)
 }
 ```
+
+## Fixed-shape programs
+
+Use `Graph` to record repeated work explicitly. Inputs keep their declaration
+order. `compile` takes a snapshot with the requested output order. The same
+plan accepts all F32 or all F64 inputs on the host. `metal_summary()` works
+on every target. A device is needed only for the last block of this example.
+
+```mbt check
+///|
+test "compile once and keep the inputs resident" {
+  let g = @tensail.Graph()
+  let x = g.input([2, 3])
+  let bias = g.input([3])
+  let scores = x.add(bias).scale(0.5).relu()
+  let p = g.compile([scores])
+  let a = @tensail.arange(6).reshape([2, 3])
+  let b = @tensail.tensor([-1, 1, 2], [3])
+  let expected = p.run([a, b])[0]
+  assert_eq(expected.to_array(), [0, 1, 2, 1, 2.5, 3.5])
+  assert_eq(p.metal_summary().steps, 1)
+  assert_eq(p.metal_summary(fuse=false).steps, 3)
+  if @tensail.metal_metrics() is Some(_) {
+    let compiled = p.metal()
+    let inputs = [a.to_metal(), b.to_metal()]
+    let job = compiled.submit(inputs)
+    let result = job.wait()[0]
+    assert_eq(result.download().to_array(), expected.to_array())
+  }
+}
+```
+
+`compiled.run(inputs)` combines submission and waiting. Its outputs are
+immutable device tensors. To run several independent batches, submit each
+one and wait when its results are needed. Keep the number in flight bounded.
+Uploading a tracked tensor raises `GradientError`. Downloading creates a
+fresh untracked tensor. See [backend setup and counters](../docs/backends.md).
+
+## Record a backward pass
+
+On a host, `p.run` with tracked inputs preserves eager gradient edges.
+For a reusable update, record gradients as expressions. Each returned
+gradient is detached, just like a value from `Tensor.backward()`.
+This example minimizes the mean square of a two-element vector. Its
+gradient equals the vector itself, so each step halves the parameters.
+
+```mbt check
+///|
+test "compose two first-order updates into one plan" {
+  let g = @tensail.Graph()
+  let w = g.input([2])
+  let loss = w.square().mean()
+  let dw = g.gradients(loss, [w])[0]
+  let update = g.compile([w.sub(dw.scale(0.5))])
+  let once = g.apply(update, [w])[0]
+  let twice = g.apply(update, [once])[0]
+  let block = g.compile([twice])
+  let start = @tensail.tensor([4, -8], [2])
+  assert_eq(block.run([start])[0].to_array(), [1, -2])
+  if @tensail.metal_metrics() is Some(_) {
+    let program = block.metal()
+    let first = program.run([start.to_metal()])
+    let second = program.run(first)
+    assert_eq(second[0].download().to_array(), [0.25, -0.5])
+  }
+}
+```
+
+`apply` records a copy of the plan at the supplied expressions. For long
+loops, reuse a compiled block of a few iterations. `Expr.detach()` stops
+gradients through a branch without copying its device storage. A
+non-scalar objective needs a matching `seed` in `g.gradients`.

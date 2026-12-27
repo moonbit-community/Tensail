@@ -2,9 +2,33 @@
 
 [![CI](https://github.com/moonbit-community/Tensail/actions/workflows/ci.yml/badge.svg)](https://github.com/moonbit-community/Tensail/actions/workflows/ci.yml) · [MIT](LICENSE) · [English](README.md)
 
-Tensail 是一个面向 MoonBit 的稠密张量和训练框架，支持 F32/F64、多维视图、反向自动微分、神经网络、策略分布和可恢复的优化器。主模块只依赖 MoonBit core。
+Tensail 是一个面向 MoonBit 的稠密张量和训练框架，支持 F32/F64、多维视图、反向自动微分、神经网络、策略分布和可恢复的优化器。固定形状计划支持主机重放和 macOS 上的 Metal 编译。MoonBit 模块只依赖 core。
 
 **[架构与源码调研](docs/architecture.zh-CN.md) · [性能与训练验证](docs/benchmarks.zh-CN.md) · [张量教程](src/README.mbt.md) · [后端配置](docs/backends.md)**
+
+## 编译一段重复计算
+
+```moonbit
+///|
+fn main {
+  let g = @tensail.Graph()
+  let x = g.input([2, 3])
+  let bias = g.input([3])
+  let p = g.compile([x.add(bias).scale(0.5).relu()])
+  let a = @tensail.arange(6).reshape([2, 3])
+  let b = @tensail.tensor([-1, 1, 2], [3])
+  println(p.run([a, b])[0].to_array())
+  if @tensail.metal_metrics() is Some(_) {
+    let program = p.metal()
+    let result = program.run([a.to_metal(), b.to_metal()])
+    println(result[0].download().to_array())
+  }
+}
+```
+
+这段代码用默认别名 `@tensail`。反复执行时，把编译和不变输入的上传移到循环外。用 `Graph.gradients` 可以把反向和参数更新也编入计划。[可执行示例](src/README.mbt.md#fixed-shape-programs)演示异步取回结果和计划组合。
+
+[GPU 后端、算子融合和内存复用调研](docs/gpu.zh-CN.md) · [M4 实测与复现方法](docs/gpu-benchmarks.zh-CN.md)
 
 ## 先跑一次完整训练
 
@@ -105,10 +129,10 @@ fn main {
 ## 性能和边界
 
 - Native 在 macOS 上可以自动使用 Accelerate，在符合条件的 Linux 上可以使用 LP64 OpenBLAS。设置 `TENSAIL_BLAS=off` 可强制使用 MoonBit 内核。JS、Wasm、Wasm GC 使用可移植实现。
-- [可选 Metal 插件](docs/backends.md)支持 macOS 上的大型 F32 矩阵乘法，包含符合条件的反向乘法。输入和结果驻留在主机端，其余操作由 CPU 执行。
-- 当前接口处于早期阶段，采用动态形状、Int32 索引和一阶反向模式。暂未支持稀疏张量、混合精度训练、高阶梯度、图编译或分布式执行。
+- [可选 Metal 插件](docs/backends.md)可以同步执行大型 F32 矩阵乘法，也可以编译数据常驻 GPU 的 F32 图。图覆盖部分张量 API，不能自动捕获任意 MoonBit 代码。
+- 当前接口处于早期阶段。即时计算在运行时检查形状，每个计划的输入形状固定。使用 Int32 索引和一阶反向模式，尚无稀疏张量、混合精度训练、高阶梯度、CUDA 或分布式执行。
 
-在一台 M4 上，256 阶 Float32 矩阵乘法的三轮均值中位数为 **25.61 微秒**（Accelerate）和 **1.15 毫秒**（纯 MoonBit）。批量 64、隐藏层宽 64 的 PPO 更新为 **69.82 微秒**，包含前向、损失、反向、裁剪和 Adam，不含环境采集。[完整测量](docs/benchmarks.zh-CN.md)还报告了归约、归一化、卷积和第三方对照中的差距。
+在一台 Apple M4 上，1024×4096 的五算子链常驻 Metal 需要 **0.608 ms**，计入全量往返后为 **1.57 ms**，主机分块计划为 **1.75 ms**。64×64 两层网络的 CPU 即时执行仅需 **15.6 µs**，常驻 Metal 为 **208 µs**。详见[五轮测量与波动范围](docs/gpu-benchmarks.zh-CN.md)，以及[早期即时执行和训练验证](docs/benchmarks.zh-CN.md)。
 
 ## 开发检查
 
