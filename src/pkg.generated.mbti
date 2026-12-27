@@ -81,6 +81,14 @@ pub(all) enum BlasBackend {
 }
 
 #derive(Eq, @debug.Debug)
+pub struct CacheStats {
+  entries : Int32
+  hits : Int64
+  misses : Int64
+  evictions : Int64
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum DType {
   F32
   F64
@@ -88,6 +96,22 @@ pub(all) enum DType {
   BF16
 }
 pub fn DType::byte_size(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Dim {
+  Fixed(Int32)
+  Symbol(String)
+  Bounded(String, Int32, Int32)
+}
+
+type DynamicPlan
+pub fn DynamicPlan::DynamicPlan(ArrayView[Array[Dim]], (Graph, Array[Expr]) -> Array[Expr] raise TensorError, capacity? : Int32) -> Self raise TensorError
+pub fn DynamicPlan::clear_cache(Self) -> Unit
+pub fn DynamicPlan::metal(Self, ArrayView[Array[Int32]]) -> MetalPlan raise TensorError
+pub fn DynamicPlan::prepare(Self, ArrayView[Tensor]) -> Plan raise TensorError
+pub fn DynamicPlan::run(Self, ArrayView[Tensor], fuse? : Bool) -> Array[Tensor] raise TensorError
+pub fn DynamicPlan::specialize(Self, ArrayView[Array[Int32]]) -> Plan raise TensorError
+pub fn DynamicPlan::stats(Self) -> CacheStats
 
 type Expr
 pub fn Expr::add(Self, Self) -> Self raise TensorError
