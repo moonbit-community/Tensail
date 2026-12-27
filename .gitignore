@@ -1,0 +1,7 @@
+/_build/
+/target/
+/.mooncakes/
+/work/
+.DS_Store
+moon.work
+moon.work.sum
