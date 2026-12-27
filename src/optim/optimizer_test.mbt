@@ -162,3 +162,52 @@ test "a damaged checkpoint does not replace previously loaded parameters" {
   assert_eq(prior.get(p.value()).item(), 1)
   assert_eq(prior.get(q.value()).item(), 1)
 }
+
+///|
+/// Float32 reference for three PyTorch Adam steps with coupled L2 decay.
+test "Adam supports offset parameters and non-contiguous gradients" {
+  let p = @nn.Parameter(@tensail.arange(9).narrow(0, 1, 6).reshape([2, 3]))
+  let opt = @optim.adam(
+    [p],
+    lr=0.03,
+    beta1=0.83,
+    beta2=0.98,
+    eps=1.0e-7,
+    weight_decay=0.05,
+  )
+  let seed = @tensail.tensor([-0.5, 1, 3, 0.2, -1, 4], [3, 2])
+  for i in 1..<4 {
+    let grad = p.value().backward(seed=seed.scale(i.to_double()).t())
+    ignore(opt.step(grad, max_norm=1.3))
+  }
+  close(
+    p.value(),
+    [1.08990097, 1.91000807, 3.08992696, 3.91001558, 4.91002321, 5.91000462],
+    tol=1.0e-6,
+  )
+  let slots = @safetensors.decode(opt.checkpoint()).tensors
+  close(
+    slots["first.0"],
+    [-0.03114881, 0.36178493, -0.04160832, 0.19148274, 0.127644, 0.55398929],
+    tol=1.0e-7,
+  )
+  close(
+    slots["second.0"],
+    [0.00031267, 0.04199410, 0.00055721, 0.01176792, 0.00523125, 0.09845337],
+    tol=1.0e-7,
+  )
+}
+
+///|
+test "overflow in the last Adam moment preserves every earlier weight and slot" {
+  let a = @nn.Parameter(@tensail.scalar(1))
+  let b = @nn.Parameter(@tensail.scalar(2))
+  let opt = @optim.adam([a, b])
+  let good = a.value().add(b.value()).backward()
+  let bad = a.value().add(b.value().scale(1.0e30)).backward()
+  let before = opt.checkpoint()
+  assert_true(rejected(() => opt.step(bad)))
+  assert_eq(opt.checkpoint(), before)
+  ignore(opt.step(good))
+  assert_eq(opt.step_count(), 1)
+}

@@ -40,18 +40,15 @@ pub fn Optimizer::step(
       (limit / (norm + 1.0e-6)).min(1.0)
     }
   }
-  if clip_scale < 1.0 {
-    for i, g in gradients {
-      gradients[i] = g.scale(clip_scale)
-    }
-  }
   let next : Array[Tensor] = []
   let rule = match self.rule {
     Sgd(momentum~, nesterov~, velocity~) => {
       let updated = []
       for i, p in self.params {
         let w = p.value(mode=Eval)
-        let g = regularize(gradients[i], w, self.decay)
+        let raw = gradients[i]
+        let clipped = if clip_scale < 1.0 { raw.scale(clip_scale) } else { raw }
+        let g = regularize(clipped, w, self.decay)
         let direction = if momentum == 0.0 {
           g
         } else {
@@ -72,27 +69,29 @@ pub fn Optimizer::step(
       let correction = 1.0 / (1.0 - @math.pow(beta2, step.to_double())).sqrt()
       let m = []
       let v = []
+      let shrink = if decoupled { 1.0 - self.lr * self.decay } else { 1.0 }
+      let l2 = if decoupled { 0.0 } else { self.decay }
       for i, p in self.params {
-        let w = p.value(mode=Eval)
-        let g = if decoupled {
-          gradients[i]
-        } else {
-          regularize(gradients[i], w, self.decay)
-        }
-        let mean = first[i].scale(beta1).add(g.scale(1.0 - beta1))
-        let variance = second[i].scale(beta2).add(g.square().scale(1.0 - beta2))
+        let (weight, mean, variance) = @tensail.adam_update(
+          p.value(mode=Eval),
+          gradients[i],
+          first[i],
+          second[i],
+          beta1~,
+          beta2~,
+          eps~,
+          rate~,
+          correction~,
+          clip=clip_scale,
+          l2~,
+          shrink~,
+        )
         guard mean.all_finite() && variance.all_finite() else {
           raise @tensail.GradientError("nonfinite Adam moment")
         }
         m.push(mean)
         v.push(variance)
-        let denom = variance.sqrt().scale(correction).shift(eps)
-        let base = if decoupled && self.decay != 0.0 {
-          w.scale(1.0 - self.lr * self.decay)
-        } else {
-          w
-        }
-        next.push(base.sub(mean.div(denom).scale(rate)))
+        next.push(weight)
       }
       Adam(beta1~, beta2~, eps~, decoupled~, first=m, second=v)
     }

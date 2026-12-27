@@ -7,6 +7,8 @@ import {
 }
 
 // Values
+pub fn adam_update(Tensor, Tensor, Tensor, Tensor, beta1~ : Double, beta2~ : Double, eps~ : Double, rate~ : Double, correction~ : Double, clip~ : Double, l2~ : Double, shrink~ : Double) -> (Tensor, Tensor, Tensor) raise TensorError
+
 pub fn arange(Int32, start? : Int32, step? : Int32, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
 pub let blas_backend : BlasBackend
