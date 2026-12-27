@@ -231,3 +231,19 @@ pub fn Tensor::to_floats(self : Tensor) -> Array[Float] {
     Float::from_double(self.buf.read(self.layout.position(i)))
   })
 }
+
+///|
+/// Rectangular identity matrix. The default is square.
+pub fn eye(
+  rows : Int32,
+  cols? : Int32,
+  dtype~ : DType = F32,
+  requires_grad~ : Bool = false,
+) -> Tensor raise TensorError {
+  let n = cols.unwrap_or(rows)
+  let out = zeros([rows, n], dtype~, requires_grad~)
+  for i in 0..<rows.min(n) {
+    out.buf.write(i * n + i, 1.0)
+  }
+  out
+}

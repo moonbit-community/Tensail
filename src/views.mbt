@@ -11,22 +11,48 @@ fn copy_into(from : Tensor, to : Buffer, layout : Layout) -> Unit {
   for base = 0; base < from.numel(); base = base + block {
     let src = from.layout.position(base)
     let dst = layout.position(base)
-    if sa == 1 && sb == 1 {
-      match (from.buf, to) {
-        (Singles(x), Singles(y)) => {
-          x.blit_to(y, len=block, src_offset=src, dst_offset=dst)
-          continue
-        }
-        (Doubles(x), Doubles(y)) => {
-          x.blit_to(y, len=block, src_offset=src, dst_offset=dst)
-          continue
-        }
-        _ => ()
-      }
+    match (from.buf, to) {
+      (Singles(x), Singles(y)) => copy_run(x, y, src, dst, sa, sb, block)
+      (Doubles(x), Doubles(y)) => copy_run(x, y, src, dst, sa, sb, block)
+      (Singles(x), Doubles(y)) => convert_run(x, y, src, dst, sa, sb, block)
+      (Doubles(x), Singles(y)) => convert_run(x, y, src, dst, sa, sb, block)
     }
-    for i in 0..<block {
-      to.write(dst + i * sb, from.buf.read(src + i * sa))
+  }
+}
+
+///|
+fn[T] copy_run(
+  x : FixedArray[T],
+  y : FixedArray[T],
+  src : Int32,
+  dst : Int32,
+  sa : Int32,
+  sb : Int32,
+  n : Int32,
+) -> Unit {
+  if sa == 1 && sb == 1 {
+    x.blit_to(y, len=n, src_offset=src, dst_offset=dst)
+  } else {
+    let from = x.mut_view()
+    let to = y.mut_view()
+    for i in 0..<n {
+      to.unsafe_set(dst + i * sb, from.unsafe_get(src + i * sa))
     }
+  }
+}
+
+///|
+fn[A : Real, B : Real] convert_run(
+  x : FixedArray[A],
+  y : FixedArray[B],
+  src : Int32,
+  dst : Int32,
+  sa : Int32,
+  sb : Int32,
+  n : Int32,
+) -> Unit {
+  for i in 0..<n {
+    y[dst + i * sb] = B::narrow(x[src + i * sa].widen())
   }
 }
 

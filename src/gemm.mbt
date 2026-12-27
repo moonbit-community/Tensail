@@ -1,0 +1,204 @@
+///|
+/// Runtime matrix multiplication implementation.
+#derive(Debug, Eq)
+pub(all) enum BlasBackend {
+  Accelerate
+  OpenBLAS
+  Portable
+}
+
+///|
+/// Same call boundary for every backend. Offsets and leading dimensions are
+/// in elements. The output starts zeroed and the input matrices may alias.
+type Gemm[T] = (
+  FixedArray[T],
+  FixedArray[T],
+  FixedArray[T],
+  Int32,
+  Int32,
+  Int32,
+  Int32,
+  Int32,
+  Int32,
+  Int32,
+  Int32,
+  Bool,
+  Bool,
+) -> Unit
+
+///|
+fn[T : Real] portable_gemm(
+  a : FixedArray[T],
+  b : FixedArray[T],
+  c : FixedArray[T],
+  ao : Int32,
+  bo : Int32,
+  co : Int32,
+  m : Int32,
+  n : Int32,
+  k : Int32,
+  lda : Int32,
+  ldb : Int32,
+  ta : Bool,
+  tb : Bool,
+) -> Unit {
+  let row = if ta { 1 } else { lda }
+  let col = if ta { lda } else { 1 }
+  if tb {
+    // With the right operand transposed both dot-product inputs usually
+    // have unit stride. Widen the accumulator to limit rounding error.
+    for i in 0..<m {
+      for j in 0..<n {
+        let mut sum = 0.0
+        let x = ao + i * row
+        let y = bo + j * ldb
+        for p in 0..<k {
+          sum += a[x + p * col].widen() * b[y + p].widen()
+        }
+        c[co + i * n + j] = T::narrow(sum)
+      }
+    }
+  } else {
+    // Reuse a panel of B while streaming across the contiguous output rows.
+    for kk = 0; kk < k; kk = kk + (k - kk).min(32) {
+      let stop = (k - kk).min(32)
+      for i in 0..<m {
+        let dest = co + i * n
+        for p in kk..<(kk + stop) {
+          let x = a[ao + i * row + p * col]
+          let y = bo + p * ldb
+          for j in 0..<n {
+            c[dest + j] += x * b[y + j]
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
+priv struct Matrix {
+  buf : Buffer
+  leading : Int32
+  transposed : Bool
+  offset : Int32
+  batch : Layout?
+}
+
+///|
+/// A positive leading dimension admits submatrices of a wider allocation.
+/// Pack only when neither orientation satisfies the row-major BLAS contract.
+fn Tensor::matrix(
+  self : Tensor,
+  batch : Array[Int32],
+) -> Matrix raise TensorError {
+  let r = self.rank() - 2
+  let steps = self.layout.strides
+  let rows = self.layout.shape[r]
+  let cols = self.layout.shape[r + 1]
+  let (leading, transposed) = if self.is_contiguous() {
+    (cols, false)
+  } else if steps[r + 1] == 1 && steps[r] >= cols {
+    (steps[r], false)
+  } else if steps[r] == 1 && steps[r + 1] >= rows {
+    (steps[r + 1], true)
+  } else {
+    return self.contiguous().matrix(batch)
+  }
+  let batches = if r == 0 {
+    None
+  } else {
+    let grid = Layout::view(
+      self.layout.shape[:r].to_owned(),
+      steps[:r].to_owned(),
+      self.layout.offset,
+    )
+    Some(grid.expand(batch))
+  }
+  {
+    buf: self.buf,
+    leading,
+    transposed,
+    offset: self.layout.offset,
+    batch: batches,
+  }
+}
+
+///|
+fn Matrix::start(self : Matrix, index : Int32) -> Int32 {
+  match self.batch {
+    None => self.offset
+    Some(grid) => grid.position(index)
+  }
+}
+
+///|
+/// Both arguments have at least two axes and matching dtypes. New result
+/// buffers are always disjoint from the inputs and never overlap across batches.
+fn matrix_product(x : Tensor, y : Tensor) -> Tensor raise TensorError {
+  let xs = x.layout.shape
+  let ys = y.layout.shape
+  let xr = x.rank() - 2
+  let yr = y.rank() - 2
+  let m = xs[xr]
+  let k = xs[xr + 1]
+  let n = ys[yr + 1]
+  guard k == ys[yr] else {
+    raise ShapeError("matmul inner dimensions differ, \{k} and \{ys[yr]}")
+  }
+  let batch = if xr == 0 && yr == 0 {
+    []
+  } else {
+    broadcast_shape(xs[:xr], ys[:yr])
+  }
+  let shape = batch + [m, n]
+  let len = checked_numel(shape)
+  let out = Buffer::filled(len, 0.0, x.dtype())
+  if len == 0 || k == 0 {
+    return dense(out, shape)
+  }
+  let a = x.matrix(batch)
+  let b = y.matrix(batch)
+  let count = product(batch)
+  for i in 0..<count {
+    let ao = a.start(i)
+    let bo = b.start(i)
+    let co = i * m * n
+    match (a.buf, b.buf, out) {
+      (Singles(lhs), Singles(rhs), Singles(dst)) =>
+        sgemm(
+          lhs,
+          rhs,
+          dst,
+          ao,
+          bo,
+          co,
+          m,
+          n,
+          k,
+          a.leading,
+          b.leading,
+          a.transposed,
+          b.transposed,
+        )
+      (Doubles(lhs), Doubles(rhs), Doubles(dst)) =>
+        dgemm(
+          lhs,
+          rhs,
+          dst,
+          ao,
+          bo,
+          co,
+          m,
+          n,
+          k,
+          a.leading,
+          b.leading,
+          a.transposed,
+          b.transposed,
+        )
+      _ => raise DTypeError("matmul requires matching dtypes")
+    }
+  }
+  dense(out, shape)
+}

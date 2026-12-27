@@ -3,14 +3,31 @@ package "ZSeanYves/tensail"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/random",
 }
 
 // Values
+pub fn arange(Int32, start? : Int32, step? : Int32, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
+
+pub let blas_backend : BlasBackend
+
+pub fn eye(Int32, cols? : Int32, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
+
 pub fn from_floats(ArrayView[Float], ArrayView[Int32], requires_grad? : Bool) -> Tensor raise TensorError
 
 pub fn full(ArrayView[Int32], Double, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
+pub fn generate(ArrayView[Int32], (Int32) -> Double, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
+
+pub fn generator(UInt64) -> @random.Rand
+
+pub fn linspace(Double, Double, Int32, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
+
 pub fn ones(ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
+
+pub fn rand(ArrayView[Int32], low? : Double, high? : Double, rng? : @random.Rand, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
+
+pub fn randn(ArrayView[Int32], mean? : Double, std? : Double, rng? : @random.Rand, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
 pub fn scalar(Double, dtype? : DType, requires_grad? : Bool) -> Tensor
 
@@ -30,6 +47,13 @@ pub(all) suberror TensorError {
 }
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum BlasBackend {
+  Accelerate
+  OpenBLAS
+  Portable
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum DType {
   F32
@@ -55,6 +79,8 @@ pub fn Tensor::flatten(Self, start? : Int32, end? : Int32) -> Self raise TensorE
 pub fn Tensor::flip(Self, Int32) -> Self raise TensorError
 pub fn Tensor::is_contiguous(Self) -> Bool
 pub fn Tensor::item(Self) -> Double raise TensorError
+pub fn Tensor::linear(Self, Self, bias? : Self) -> Self raise TensorError
+pub fn Tensor::matmul(Self, Self) -> Self raise TensorError
 pub fn Tensor::mean(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::mean_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::mul(Self, Self) -> Self raise TensorError

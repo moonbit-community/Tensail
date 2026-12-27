@@ -53,20 +53,61 @@ fn[T : Real] zip_kernel(
   b : Layout,
 ) -> FixedArray[T] {
   let n = a.len
-  if a.contiguous && b.contiguous {
-    let ao = a.offset
-    let bo = b.offset
-    return FixedArray::makei(n, i => binary_value(op, x[ao + i], y[bo + i]))
-  }
   let (na, sa) = a.run()
   let (nb, sb) = b.run()
   let block = na.min(nb)
   let out = FixedArray::make(n, T::narrow(0.0))
+  // Both layouts cover the same logical shape. A joint run stays inside
+  // each backing allocation. Only the fresh output view is writable here.
+  let lhs = x.mut_view()
+  let rhs = y.mut_view()
+  let dest = out.mut_view()
   for base = 0; base < n; base = base + block {
     let ax = a.position(base)
     let by = b.position(base)
-    for j in 0..<block {
-      out[base + j] = binary_value(op, x[ax + j * sa], y[by + j * sb])
+    if sa == 1 && sb == 1 {
+      // Select once per run so the native compiler sees straight-line loops.
+      match op {
+        Plus =>
+          for j in 0..<block {
+            dest.unsafe_set(
+              base + j,
+              lhs.unsafe_get(ax + j) + rhs.unsafe_get(by + j),
+            )
+          }
+        Minus =>
+          for j in 0..<block {
+            dest.unsafe_set(
+              base + j,
+              lhs.unsafe_get(ax + j) - rhs.unsafe_get(by + j),
+            )
+          }
+        Times =>
+          for j in 0..<block {
+            dest.unsafe_set(
+              base + j,
+              lhs.unsafe_get(ax + j) * rhs.unsafe_get(by + j),
+            )
+          }
+        Divide =>
+          for j in 0..<block {
+            dest.unsafe_set(
+              base + j,
+              lhs.unsafe_get(ax + j) / rhs.unsafe_get(by + j),
+            )
+          }
+      }
+    } else {
+      for j in 0..<block {
+        dest.unsafe_set(
+          base + j,
+          binary_value(
+            op,
+            lhs.unsafe_get(ax + j * sa),
+            rhs.unsafe_get(by + j * sb),
+          ),
+        )
+      }
     }
   }
   out
@@ -78,7 +119,6 @@ fn Tensor::binary(
   other : Tensor,
   op : Binary,
 ) -> Tensor raise TensorError {
-  check_dtype(self, other)
   let shape = if self.layout.shape == other.layout.shape {
     self.layout.shape
   } else {
@@ -155,26 +195,30 @@ pub fn Tensor::div(self : Tensor, other : Tensor) -> Tensor raise TensorError {
 }
 
 ///|
+#inline
 fn[T : Real] map_kernel(
   x : FixedArray[T],
   a : Layout,
   f : (Double) -> Double,
 ) -> FixedArray[T] {
-  if a.contiguous {
-    return FixedArray::makei(a.len, i => T::narrow(f(x[a.offset + i].widen())))
-  }
   let (block, stride) = a.run()
   let out = FixedArray::make(a.len, T::narrow(0.0))
+  let input = x.mut_view()
+  let dest = out.mut_view()
   for base = 0; base < a.len; base = base + block {
     let src = a.position(base)
     for i in 0..<block {
-      out[base + i] = T::narrow(f(x[src + i * stride].widen()))
+      dest.unsafe_set(
+        base + i,
+        T::narrow(f(input.unsafe_get(src + i * stride).widen())),
+      )
     }
   }
   out
 }
 
 ///|
+#inline
 fn Tensor::map_raw(self : Tensor, f : (Double) -> Double) -> Tensor {
   let buf = match self.buf {
     Singles(x) => Singles(map_kernel(x, self.layout, f))
@@ -184,15 +228,52 @@ fn Tensor::map_raw(self : Tensor, f : (Double) -> Double) -> Tensor {
 }
 
 ///|
+fn[T : Real] scalar_kernel(
+  x : FixedArray[T],
+  offset : Int32,
+  n : Int32,
+  value : Double,
+  multiply : Bool,
+) -> FixedArray[T] {
+  let out = FixedArray::make(n, T::narrow(0.0))
+  let src = x.mut_view()
+  let dst = out.mut_view()
+  if multiply {
+    for i in 0..<n {
+      dst.unsafe_set(i, T::narrow(src.unsafe_get(offset + i).widen() * value))
+    }
+  } else {
+    for i in 0..<n {
+      dst.unsafe_set(i, T::narrow(src.unsafe_get(offset + i).widen() + value))
+    }
+  }
+  out
+}
+
+///|
+fn Tensor::scalar_op(self : Tensor, value : Double, multiply : Bool) -> Tensor {
+  if !self.is_contiguous() {
+    return self.map_raw(x => if multiply { x * value } else { x + value })
+  }
+  let start = self.layout.offset
+  let n = self.numel()
+  let out = match self.buf {
+    Singles(x) => Singles(scalar_kernel(x, start, n, value, multiply))
+    Doubles(x) => Doubles(scalar_kernel(x, start, n, value, multiply))
+  }
+  dense(out, self.layout.shape)
+}
+
+///|
 /// Multiply by a scalar.
 pub fn Tensor::scale(self : Tensor, factor : Double) -> Tensor {
-  self.map_raw(x => x * factor).with_parent(self, g => g.scale(factor))
+  self.scalar_op(factor, true).with_parent(self, g => g.scale(factor))
 }
 
 ///|
 /// Add a scalar.
 pub fn Tensor::shift(self : Tensor, delta : Double) -> Tensor {
-  self.map_raw(x => x + delta).with_parent(self, g => g)
+  self.scalar_op(delta, false).with_parent(self, g => g)
 }
 
 ///|

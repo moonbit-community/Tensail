@@ -1,0 +1,130 @@
+///|
+test "matmul promotes and restores vector axes, including dot gradients" {
+  let a = @tensail.tensor([1, 2, 3], [3], requires_grad=true)
+  let b = @tensail.tensor([4, 5, 6], [3], requires_grad=true)
+  let dot = a.matmul(b)
+  assert_eq(dot.shape(), [])
+  assert_eq(dot.item(), 32)
+  let grads = dot.backward()
+  assert_eq(grads.get(a).to_array(), b.to_array())
+  assert_eq(grads.get(b).to_array(), a.to_array())
+  let m = @tensail.tensor([1, 2, 3, 4, 5, 6], [2, 3], requires_grad=true)
+  assert_eq(m.matmul(a).to_array(), [14, 32])
+  let left = a.matmul(m.t())
+  assert_eq(left.shape(), [2])
+  assert_eq(left.to_array(), [14, 32])
+  let g = left.sum().backward()
+  assert_eq(g.get(a).to_array(), [5, 7, 9])
+  assert_eq(g.get(m).to_array(), [1, 2, 3, 1, 2, 3])
+  assert_true(failure(() => m.matmul(m)) is @tensail.ShapeError(_))
+  assert_true(
+    failure(() => a.matmul(@tensail.scalar(1))) is @tensail.ShapeError(_),
+  )
+}
+
+///|
+test "independent batch broadcasts and non-contiguous gradients" {
+  let a = @tensail.tensor(
+    [1, 2, 3, 4],
+    [2, 1, 1, 2],
+    dtype=F64,
+    requires_grad=true,
+  )
+  let b = @tensail.tensor(
+    [1, 0, 0, 1, 2, 3],
+    [1, 3, 2, 1],
+    dtype=F64,
+    requires_grad=true,
+  )
+  let y = a.matmul(b)
+  assert_eq(y.shape(), [2, 3, 1, 1])
+  assert_eq(y.to_array(), [1, 2, 8, 3, 4, 18])
+  let seed = @tensail.tensor([1, 4, 2, 5, 3, 6], [3, 2, 1, 1], dtype=F64).transpose(
+    0, 1,
+  )
+  let grads = y.backward(seed~)
+  assert_eq(grads.get(a).shape(), a.shape())
+  assert_eq(grads.get(b).shape(), b.shape())
+  assert_eq(grads.get(a).to_array(), [7, 11, 16, 23])
+  assert_eq(grads.get(b).to_array(), [13, 18, 17, 24, 21, 30])
+}
+
+///|
+test "empty output, zero inner dimension and empty gradients" {
+  let a = @tensail.zeros([2, 0], requires_grad=true)
+  let b = @tensail.zeros([0, 3], requires_grad=true)
+  let y = a.matmul(b)
+  assert_eq(y.shape(), [2, 3])
+  assert_eq(y.to_array(), [0, 0, 0, 0, 0, 0])
+  let g = y.sum().backward()
+  assert_eq(g.get(a).shape(), [2, 0])
+  assert_eq(g.get(b).shape(), [0, 3])
+  let empty = @tensail.zeros([0, 2, 3]).matmul(@tensail.ones([3, 5]))
+  assert_eq(empty.shape(), [0, 2, 5])
+  assert_eq(@tensail.zeros([0]).matmul(@tensail.zeros([0])).item(), 0)
+}
+
+///|
+test "linear weight convention, bias, flattened batches and VJPs" {
+  let x = @tensail.tensor([1, 2, 3, 4, 5, 6], [2, 1, 3], requires_grad=true)
+  let w = @tensail.tensor([1, 0, -1, 0, 2, 1], [2, 3], requires_grad=true)
+  let b = @tensail.tensor([3, -2], [2], requires_grad=true)
+  let y = x.linear(w, bias=b)
+  assert_eq(y.shape(), [2, 1, 2])
+  assert_eq(y.to_array(), [1, 5, 1, 14])
+  let seed = @tensail.tensor([1, 2, 3, 4], [2, 1, 2])
+  let g = y.backward(seed~)
+  assert_eq(g.get(x).to_array(), [1, 4, 1, 3, 8, 1])
+  assert_eq(g.get(w).to_array(), [13, 17, 21, 18, 24, 30])
+  assert_eq(g.get(b).to_array(), [4, 6])
+  let equivalent = x.matmul(w.t()).add(b)
+  let reference = equivalent.backward(seed~)
+  for t in [x, w, b] {
+    assert_eq(reference.get(t).to_array(), g.get(t).to_array())
+  }
+  assert_eq(x.select(0, 1).squeeze().linear(w).shape(), [2])
+  assert_true(failure(() => x.linear(w, bias=w)) is @tensail.ShapeError(_))
+}
+
+///|
+fn padded_matrix(
+  rows : Int32,
+  cols : Int32,
+  dtype : @tensail.DType,
+) -> @tensail.Tensor raise {
+  let size = (rows + 1) * (cols + 3)
+  let data = Array::makei(size, i => (i % 7 - 3).to_double())
+  @tensail.tensor(data, [rows + 1, cols + 3], dtype~)
+  .narrow(0, 1, rows)
+  .narrow(1, 1, cols)
+}
+
+///|
+test "matrix strides, offsets and packing agree with an independent dot product" {
+  for dtype in [@tensail.F32, F64] {
+    for (m, k, n) in [(1, 1, 1), (1, 4, 3), (3, 2, 5), (5, 33, 1), (4, 35, 7)] {
+      let lhs = padded_matrix(m, k, dtype)
+      let rhs = padded_matrix(k, n, dtype)
+      for
+        a in [
+          lhs,
+          padded_matrix(k, m, dtype).t(),
+          lhs.flip(-1),
+          lhs.select(0, 0).broadcast_to([m, k]),
+        ] {
+        for b in [rhs, padded_matrix(n, k, dtype).t(), rhs.flip(0)] {
+          let out = a.matmul(b)
+          for i in 0..<m {
+            for j in 0..<n {
+              let mut reference = 0.0
+              for p in 0..<k {
+                reference += a.at([i, p]) * b.at([p, j])
+              }
+              assert_eq(out.at([i, j]), reference)
+            }
+          }
+        }
+      }
+    }
+  }
+}

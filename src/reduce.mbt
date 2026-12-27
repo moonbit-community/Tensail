@@ -59,17 +59,72 @@ fn[T : Real] sum_kernel(
 ) -> FixedArray[T] {
   let n = plan.inner.len
   let (block, step) = plan.inner.run()
-  FixedArray::makei(plan.outer.len, i => {
+  let input = x.mut_view()
+  // Consecutive outputs may be columns of the same matrix. Accumulate
+  // adjacent columns together, keeping the reduction order within each.
+  let (width, stride) = plan.outer.run()
+  let out = FixedArray::make(plan.outer.len, T::narrow(0.0))
+  let divisor = if mean { n.to_double() } else { 1.0 }
+  if stride == 1 && width >= 4 && block == n && step >= 4 {
+    for base = 0; base < plan.outer.len; base = base + width {
+      let start = plan.outer.position(base)
+      let mut j = 0
+      while j <= width - 4 {
+        let mut a = 0.0
+        let mut b = 0.0
+        let mut c = 0.0
+        let mut d = 0.0
+        for p in 0..<n {
+          let offset = start + j + p * step
+          a += input.unsafe_get(offset).widen()
+          b += input.unsafe_get(offset + 1).widen()
+          c += input.unsafe_get(offset + 2).widen()
+          d += input.unsafe_get(offset + 3).widen()
+        }
+        out[base + j] = T::narrow(a / divisor)
+        out[base + j + 1] = T::narrow(b / divisor)
+        out[base + j + 2] = T::narrow(c / divisor)
+        out[base + j + 3] = T::narrow(d / divisor)
+        j += 4
+      }
+      for col in j..<width {
+        let mut s = 0.0
+        for p in 0..<n {
+          s += input.unsafe_get(start + col + p * step).widen()
+        }
+        out[base + col] = T::narrow(s / divisor)
+      }
+    }
+    return out
+  }
+  for i in 0..<plan.outer.len {
     let start = plan.outer.position(i)
     let mut sum = 0.0
     for base = 0; base < n; base = base + block {
       let offset = start + plan.inner.position(base)
-      for j in 0..<block {
-        sum += x[offset + j * step].widen()
+      let mut j = 0
+      if step == 1 && block >= 8 {
+        // Independent partial sums shorten the dependency chain.
+        let mut a = 0.0
+        let mut b = 0.0
+        let mut c = 0.0
+        let mut d = 0.0
+        while j <= block - 4 {
+          a += input.unsafe_get(offset + j).widen()
+          b += input.unsafe_get(offset + j + 1).widen()
+          c += input.unsafe_get(offset + j + 2).widen()
+          d += input.unsafe_get(offset + j + 3).widen()
+          j += 4
+        }
+        sum += a + b + (c + d)
+      }
+      for p in j..<block {
+        sum += input.unsafe_get(offset + p * step).widen()
       }
     }
-    T::narrow(if mean { sum / n.to_double() } else { sum })
-  })
+    out[i] = T::narrow(sum / divisor)
+  }
+  out
 }
 
 ///|

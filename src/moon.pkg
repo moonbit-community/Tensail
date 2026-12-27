@@ -1,4 +1,18 @@
 import {
   "moonbitlang/core/int",
+  "moonbitlang/core/math",
+  "moonbitlang/core/random",
   "moonbitlang/core/ref",
 }
+
+import {
+  "moonbitlang/core/bench",
+} for "test"
+
+options(
+  "native-stub": [ "blas.c" ],
+  targets: {
+    "blas_native.mbt": [ "native", "llvm" ],
+    "blas_portable.mbt": [ "wasm", "wasm-gc", "js" ],
+  },
+)

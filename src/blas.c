@@ -1,0 +1,74 @@
+#include <moonbit.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Keep the dependency optional. glibc 2.34 moved dlopen into libc, so users
+// on older systems can still link a native program without extra flags.
+#if defined(__linux__) && defined(__GLIBC__)
+#if __GLIBC_PREREQ(2, 34)
+#define TENSAIL_OPENBLAS
+#endif
+#endif
+#if defined(__APPLE__) || defined(TENSAIL_OPENBLAS)
+#include <dlfcn.h>
+#endif
+
+// LP64 CBLAS uses 32-bit dimensions. Only the MoonBit module initializer
+// resolves these pointers, and no MoonBit memory survives a call.
+typedef void (*sgemm_fn)(int, int, int, int, int, int, float, const float *,
+                         int, const float *, int, float, float *, int);
+typedef void (*dgemm_fn)(int, int, int, int, int, int, double, const double *,
+                         int, const double *, int, double, double *, int);
+static sgemm_fn sgemm;
+static dgemm_fn dgemm;
+
+MOONBIT_FFI_EXPORT int32_t tensail_init_blas(void) {
+#if defined(__APPLE__) || defined(TENSAIL_OPENBLAS)
+    const char *mode = getenv("TENSAIL_BLAS");
+    if (mode && strcmp(mode, "off") == 0) return 0;
+#ifdef __APPLE__
+    void *lib = dlopen("/System/Library/Frameworks/Accelerate.framework/Accelerate",
+                       RTLD_LOCAL | RTLD_LAZY);
+    if (!lib) return 0;
+    const int backend = 1;
+    sgemm = (sgemm_fn)dlsym(lib, "cblas_sgemm$NEWLAPACK");
+    dgemm = (dgemm_fn)dlsym(lib, "cblas_dgemm$NEWLAPACK");
+    if (sgemm && dgemm) return backend;
+#else
+    void *lib = dlopen("libopenblas.so.0", RTLD_LOCAL | RTLD_LAZY);
+    if (!lib) return 0;
+    const int backend = 2;
+    typedef const char *(*config_fn)(void);
+    config_fn get_config = (config_fn)dlsym(lib, "openblas_get_config");
+    const char *config = get_config ? get_config() : NULL;
+    if (!config || strstr(config, "USE64BITINT")) {
+        dlclose(lib);
+        return 0;
+    }
+#endif
+    sgemm = (sgemm_fn)dlsym(lib, "cblas_sgemm");
+    dgemm = (dgemm_fn)dlsym(lib, "cblas_dgemm");
+    if (sgemm && dgemm) return backend;
+    dlclose(lib);
+#endif
+    return 0;
+}
+
+enum { RowMajor = 101, NoTrans = 111, Trans = 112 };
+
+MOONBIT_FFI_EXPORT void tensail_sgemm(
+    const float *a, const float *b, float *c, int32_t ao, int32_t bo,
+    int32_t co, int32_t m, int32_t n, int32_t k, int32_t lda, int32_t ldb,
+    int32_t ta, int32_t tb) {
+    sgemm(RowMajor, ta ? Trans : NoTrans, tb ? Trans : NoTrans, m, n, k,
+          1.0f, a + ao, lda, b + bo, ldb, 0.0f, c + co, n);
+}
+
+MOONBIT_FFI_EXPORT void tensail_dgemm(
+    const double *a, const double *b, double *c, int32_t ao, int32_t bo,
+    int32_t co, int32_t m, int32_t n, int32_t k, int32_t lda, int32_t ldb,
+    int32_t ta, int32_t tb) {
+    dgemm(RowMajor, ta ? Trans : NoTrans, tb ? Trans : NoTrans, m, n, k,
+          1.0, a + ao, lda, b + bo, ldb, 0.0, c + co, n);
+}
