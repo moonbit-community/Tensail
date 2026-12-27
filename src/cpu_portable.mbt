@@ -16,3 +16,38 @@ fn vector_kernel(
 ) -> VectorFn {
   x => x.map_raw(f)
 }
+
+///|
+fn native_lu(
+  _data : FixedArray[Double],
+  _offset : Int32,
+  _n : Int32,
+  _pivots : FixedArray[Int32],
+  _start : Int32,
+) -> Int32 {
+  -1
+}
+
+///|
+fn native_cholesky(
+  _data : FixedArray[Double],
+  _offset : Int32,
+  _n : Int32,
+) -> Int32 {
+  -1
+}
+
+///|
+fn native_triangular(
+  _data : FixedArray[Double],
+  _offset : Int32,
+  _n : Int32,
+  _rhs : FixedArray[Double],
+  _start : Int32,
+  _cols : Int32,
+  _upper : Bool,
+  _transpose : Bool,
+  _unit : Bool,
+) -> Bool {
+  false
+}

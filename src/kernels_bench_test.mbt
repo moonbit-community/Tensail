@@ -69,3 +69,12 @@ test "training kernels" (b : @bench.T) {
   let w = try! bench_input(32, 36).reshape([32, 4, 3, 3])
   b.bench(name="conv2d 4x4x64x64 32x4x3x3", () => b.keep(try! input.conv2d(w)))
 }
+
+///|
+test "dense linear algebra" (b : @bench.T) {
+  let x = bench_input(128, 128, dtype=F64)
+  let a = try! x.matmul(x.t()).add(@tensail.eye(128, dtype=F64))
+  let rhs = bench_input(128, 8, dtype=F64)
+  b.bench(name="f64 solve 128x128 8 rhs", () => b.keep(try! a.solve(rhs)))
+  b.bench(name="f64 Cholesky 128x128", () => b.keep(try! a.cholesky()))
+}

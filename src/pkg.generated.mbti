@@ -59,6 +59,7 @@ pub(all) suberror TensorError {
   IndexError(String)
   DTypeError(String)
   GradientError(String)
+  LinearAlgebraError(String)
   InvalidArgument(String)
 }
 
@@ -114,11 +115,13 @@ pub fn Tensor::avg_pool2d(Self, (Int32, Int32), stride? : (Int32, Int32), paddin
 pub fn Tensor::backward(Self, seed? : Self, retain_intermediates? : Bool) -> Gradients raise TensorError
 pub fn Tensor::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::cast(Self, DType) -> Self
+pub fn Tensor::cholesky(Self, upper? : Bool) -> Self raise TensorError
 pub fn Tensor::clamp(Self, Double, Double) -> Self raise TensorError
 pub fn Tensor::contiguous(Self) -> Self
 pub fn Tensor::conv2d(Self, Self, bias? : Self, stride? : (Int32, Int32), padding? : (Int32, Int32), dilation? : (Int32, Int32), groups? : Int32) -> Self raise TensorError
 pub fn Tensor::conv_transpose2d(Self, Self, bias? : Self, stride? : (Int32, Int32), padding? : (Int32, Int32), output_padding? : (Int32, Int32), dilation? : (Int32, Int32), groups? : Int32) -> Self raise TensorError
 pub fn Tensor::cos(Self) -> Self
+pub fn Tensor::det(Self) -> Self raise TensorError
 pub fn Tensor::detach(Self) -> Self
 pub fn Tensor::diag_embed(Self, offset? : Int32) -> Self raise TensorError
 pub fn Tensor::diagonal(Self, offset? : Int32, axis1? : Int32, axis2? : Int32) -> Self raise TensorError
@@ -136,6 +139,7 @@ pub fn Tensor::ge(Self, Self) -> Mask raise TensorError
 pub fn Tensor::gelu(Self) -> Self
 pub fn Tensor::gt(Self, Self) -> Mask raise TensorError
 pub fn Tensor::index_select(Self, Int32, ArrayView[Int32]) -> Self raise TensorError
+pub fn Tensor::inverse(Self) -> Self raise TensorError
 pub fn Tensor::is_contiguous(Self) -> Bool
 pub fn Tensor::is_finite(Self) -> Mask
 pub fn Tensor::item(Self) -> Double raise TensorError
@@ -190,8 +194,11 @@ pub fn Tensor::silu(Self) -> Self
 pub fn Tensor::sin(Self) -> Self
 pub fn Tensor::size(Self, Int32) -> Int32 raise TensorError
 pub fn Tensor::slice(Self, Int32, Int32, Int32, step? : Int32) -> Self raise TensorError
+pub fn Tensor::slogdet(Self) -> (Self, Self) raise TensorError
 pub fn Tensor::softmax(Self, axis? : Int32) -> Self raise TensorError
 pub fn Tensor::softplus(Self) -> Self
+pub fn Tensor::solve(Self, Self) -> Self raise TensorError
+pub fn Tensor::solve_triangular(Self, Self, upper? : Bool, unit_diagonal? : Bool) -> Self raise TensorError
 pub fn Tensor::split(Self, ArrayView[Int32], axis? : Int32) -> Array[Self] raise TensorError
 pub fn Tensor::sqrt(Self) -> Self
 pub fn Tensor::square(Self) -> Self

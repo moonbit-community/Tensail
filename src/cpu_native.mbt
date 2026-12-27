@@ -121,3 +121,35 @@ fn vector_kernel(
     x.map_raw(fallback)
   }
 }
+
+///|
+#borrow(data, pivots)
+extern "c" fn native_lu(
+  data : FixedArray[Double],
+  offset : Int32,
+  n : Int32,
+  pivots : FixedArray[Int32],
+  start : Int32,
+) -> Int32 = "tensail_getrf"
+
+///|
+#borrow(data)
+extern "c" fn native_cholesky(
+  data : FixedArray[Double],
+  offset : Int32,
+  n : Int32,
+) -> Int32 = "tensail_potrf"
+
+///|
+#borrow(data, rhs)
+extern "c" fn native_triangular(
+  data : FixedArray[Double],
+  offset : Int32,
+  n : Int32,
+  rhs : FixedArray[Double],
+  start : Int32,
+  cols : Int32,
+  upper : Bool,
+  transpose : Bool,
+  unit : Bool,
+) -> Bool = "tensail_trsm"

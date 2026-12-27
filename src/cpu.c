@@ -22,6 +22,17 @@ typedef void (*dgemm_fn)(int, int, int, int, int, int, double, const double *,
                          int, const double *, int, double, double *, int);
 static sgemm_fn sgemm;
 static dgemm_fn dgemm;
+
+// LAPACK workspaces are column major. Only call entry points with a known
+// LP64 C ABI. In particular, do not guess hidden Fortran string lengths.
+typedef void (*getrf_fn)(const int *, const int *, double *, const int *,
+                         int *, int *);
+typedef void (*potrf_fn)(const char *, const int *, double *, const int *, int *);
+typedef void (*trsm_fn)(int, int, int, int, int, int, int, double,
+                        const double *, int, double *, int);
+static getrf_fn getrf;
+static potrf_fn potrf;
+static trsm_fn trsm;
 #ifdef __APPLE__
 static void *accelerate;
 #endif
@@ -38,7 +49,12 @@ MOONBIT_FFI_EXPORT int32_t tensail_init_blas(void) {
     accelerate = lib;
     sgemm = (sgemm_fn)dlsym(lib, "cblas_sgemm$NEWLAPACK");
     dgemm = (dgemm_fn)dlsym(lib, "cblas_dgemm$NEWLAPACK");
-    if (sgemm && dgemm) return backend;
+    if (sgemm && dgemm) {
+        getrf = (getrf_fn)dlsym(lib, "dgetrf$NEWLAPACK");
+        potrf = (potrf_fn)dlsym(lib, "dpotrf$NEWLAPACK");
+        trsm = (trsm_fn)dlsym(lib, "cblas_dtrsm$NEWLAPACK");
+        return backend;
+    }
 #else
     void *lib = dlopen("libopenblas.so.0", RTLD_LOCAL | RTLD_LAZY);
     if (!lib) return 0;
@@ -53,7 +69,13 @@ MOONBIT_FFI_EXPORT int32_t tensail_init_blas(void) {
 #endif
     sgemm = (sgemm_fn)dlsym(lib, "cblas_sgemm");
     dgemm = (dgemm_fn)dlsym(lib, "cblas_dgemm");
-    if (sgemm && dgemm) return backend;
+    if (sgemm && dgemm) {
+        trsm = (trsm_fn)dlsym(lib, "cblas_dtrsm");
+#ifdef TENSAIL_OPENBLAS
+        getrf = (getrf_fn)dlsym(lib, "dgetrf_");
+#endif
+        return backend;
+    }
 #ifdef __APPLE__
     accelerate = NULL;
 #endif
@@ -104,5 +126,33 @@ MOONBIT_FFI_EXPORT int32_t tensail_vector_f64(
     if (!symbol) return 0;
     typedef void (*unary_fn)(double *, const double *, const int *);
     ((unary_fn)symbol)(out, x + offset, &n);
+    return 1;
+}
+
+// -1 selects the portable kernel. Nonnegative status uses LAPACK's INFO
+// convention with 1-based pivot indices. All arrays are borrowed.
+MOONBIT_FFI_EXPORT int32_t tensail_getrf(
+    double *a, int32_t ao, int32_t n, int32_t *pivots, int32_t po) {
+    if (!getrf) return -1;
+    int info;
+    getrf(&n, &n, a + ao, &n, pivots + po, &info);
+    return info;
+}
+
+MOONBIT_FFI_EXPORT int32_t tensail_potrf(double *a, int32_t ao, int32_t n) {
+    if (!potrf) return -1;
+    int info;
+    potrf("L", &n, a + ao, &n, &info);
+    return info;
+}
+
+MOONBIT_FFI_EXPORT int32_t tensail_trsm(
+    const double *a, int32_t ao, int32_t n, double *b, int32_t bo,
+    int32_t cols, int32_t upper, int32_t transpose, int32_t unit) {
+    if (!trsm) return 0;
+    enum { ColMajor = 102, Upper = 121, Lower = 122, NonUnit = 131,
+           Unit = 132, Left = 141 };
+    trsm(ColMajor, Left, upper ? Upper : Lower, transpose ? Trans : NoTrans,
+         unit ? Unit : NonUnit, n, cols, 1.0, a + ao, n, b + bo, n);
     return 1;
 }

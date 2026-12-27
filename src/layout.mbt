@@ -7,6 +7,7 @@ pub(all) suberror TensorError {
   IndexError(String)
   DTypeError(String)
   GradientError(String)
+  LinearAlgebraError(String)
   InvalidArgument(String)
 }
 
