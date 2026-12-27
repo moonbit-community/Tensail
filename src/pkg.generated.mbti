@@ -89,6 +89,7 @@ pub fn DType::byte_size(Self) -> Int32
 
 type Expr
 pub fn Expr::add(Self, Self) -> Self raise TensorError
+pub fn Expr::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Expr::div(Self, Self) -> Self raise TensorError
 pub fn Expr::exp(Self) -> Self
 pub fn Expr::gelu(Self) -> Self
@@ -99,6 +100,7 @@ pub fn Expr::matmul(Self, Self, transpose_a? : Bool, transpose_b? : Bool) -> Sel
 pub fn Expr::mean(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Expr::mul(Self, Self) -> Self raise TensorError
 pub fn Expr::relu(Self) -> Self
+pub fn Expr::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Expr::scale(Self, Double) -> Self
 pub fn Expr::shape(Self) -> Array[Int32]
 pub fn Expr::shift(Self, Double) -> Self
@@ -119,6 +121,8 @@ pub fn Gradients::get(Self, Tensor) -> Tensor raise TensorError
 type Graph
 pub fn Graph::Graph() -> Self
 pub fn Graph::compile(Self, ArrayView[Expr]) -> Plan raise TensorError
+pub fn Graph::full(Self, ArrayView[Int32], Double) -> Expr raise TensorError
+pub fn Graph::gradients(Self, Expr, ArrayView[Expr], seed? : Expr) -> Array[Expr] raise TensorError
 pub fn Graph::input(Self, ArrayView[Int32]) -> Expr raise TensorError
 
 type Indices

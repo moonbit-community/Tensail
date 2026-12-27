@@ -23,6 +23,9 @@ priv struct Instruction {
 ///|
 priv enum Operation {
   Input
+  Fill(Double)
+  Reshape
+  Expand
   Map(Pointwise)
   Zip(Binary)
   Matmul(GemmShape)
@@ -40,6 +43,8 @@ priv enum Pointwise {
   Sigmoid
   Silu
   Gelu
+  GeluSlope
+  Positive
   Exp
   Log
   Sqrt
@@ -279,4 +284,45 @@ pub fn Expr::softmax(self : Expr) -> Expr {
 /// Stable log-softmax along the last axis.
 pub fn Expr::log_softmax(self : Expr) -> Expr {
   self.graph.record(Softmax(log=true), [self.id], self.dims())
+}
+
+///|
+/// A constant, evaluated in the common input precision (Float32 for a plan
+/// without inputs). Constants require no host-to-device transfer.
+pub fn Graph::full(
+  self : Graph,
+  shape : ArrayView[Int32],
+  value : Double,
+) -> Expr raise TensorError {
+  ignore(checked_numel(shape))
+  self.record(Fill(value), [], shape.to_owned())
+}
+
+///|
+/// Change shape without changing logical element order. A dense device
+/// reshape always shares the storage of its source.
+pub fn Expr::reshape(
+  self : Expr,
+  shape : ArrayView[Int32],
+) -> Expr raise TensorError {
+  let dims = inferred_shape(shape, product(self.dims()))
+  if dims == self.dims() {
+    return self
+  }
+  self.graph.record(Reshape, [self.id], dims)
+}
+
+///|
+/// Right-aligned expansion. Metal fuses eligible broadcasts into their users.
+pub fn Expr::broadcast_to(
+  self : Expr,
+  shape : ArrayView[Int32],
+) -> Expr raise TensorError {
+  ignore(checked_numel(shape))
+  let dims = shape.to_owned()
+  if dims == self.dims() {
+    return self
+  }
+  ignore(Layout::dense(self.dims()).expand(dims))
+  self.graph.record(Expand, [self.id], dims)
 }

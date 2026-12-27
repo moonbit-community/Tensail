@@ -1,0 +1,199 @@
+///|
+/// Record first-order vector-Jacobian products as ordinary expressions.
+/// Compiling the loss and gradients together lets the scheduler see every
+/// saved value and its last use. No backward pass runs on the host at replay.
+pub fn Graph::gradients(
+  self : Graph,
+  output : Expr,
+  inputs : ArrayView[Expr],
+  seed? : Expr,
+) -> Array[Expr] raise TensorError {
+  self.check_owner(output)
+  let n = output.id + 1
+  // Mark only paths from the requested inputs. Frozen weights can still
+  // contribute to a gradient without needing gradients of their own.
+  let needed = Array::make(n, false)
+  for input in inputs {
+    self.check_owner(input)
+    guard input.id < n else {
+      raise GradientError("unreachable gradient input")
+    }
+    needed[input.id] = true
+  }
+  for i in 0..<n {
+    for arg in self.nodes[i].args {
+      if needed[arg] {
+        needed[i] = true
+      }
+    }
+  }
+  let grads : Array[Expr?] = Array::make(n, None)
+  let initial = match seed {
+    Some(s) => {
+      self.check_owner(s)
+      guard s.dims() == output.dims() else {
+        raise GradientError("seed shape must match the output shape")
+      }
+      s
+    }
+    None => {
+      guard product(output.dims()) == 1 else {
+        raise GradientError("a non-scalar output needs a gradient seed")
+      }
+      self.full(output.dims(), 1.0)
+    }
+  }
+  grads[output.id] = Some(initial)
+  // The graph grows during differentiation. Traverse only its original
+  // prefix, once in reverse order, accumulating every use of a shared value.
+  for id = n - 1; id >= 0; id = id - 1 {
+    guard grads[id] is Some(g) else { continue }
+    let y : Expr = { graph: self, id, }
+    let node = self.nodes[id]
+    for index, arg in node.args {
+      if needed[arg] {
+        let contribution = y.pullback(node, index, g)
+        grads[arg] = match grads[arg] {
+          Some(previous) => Some(previous.add(contribution))
+          None => Some(contribution)
+        }
+      }
+    }
+  }
+  Array::makei(inputs.length(), i => {
+    guard grads[inputs[i].id] is Some(value) else {
+      raise GradientError("unreachable gradient input \{i}")
+    }
+    value
+  })
+}
+
+///|
+fn Expr::sum_to(self : Expr, shape : Array[Int32]) -> Expr raise TensorError {
+  let source = self.dims()
+  if source == shape {
+    return self
+  }
+  if product(shape) == 1 {
+    return self.sum().reshape(shape)
+  }
+  let lead = source.length() - shape.length()
+  let mut result = self
+  for i, size in source {
+    if size != 1 && (i < lead || shape[i - lead] == 1) {
+      result = result.sum(axis=i, keepdim=true)
+    }
+  }
+  result.reshape(shape)
+}
+
+///|
+fn Expr::pullback(
+  self : Expr,
+  node : Instruction,
+  index : Int32,
+  g : Expr,
+) -> Expr raise TensorError {
+  let x : Expr = { graph: self.graph, id: node.args[0], }
+  match node.op {
+    Input | Fill(_) => abort("a leaf has no parent")
+    Reshape => g.reshape(x.dims())
+    Expand => g.sum_to(x.dims())
+    Map(op) => op.pullback(x, self, g)
+    Zip(op) => {
+      let b : Expr = { graph: self.graph, id: node.args[1], }
+      let partial = match (op, index) {
+        (Plus, _) | (Minus, 0) => g
+        (Minus, _) => g.scale(-1)
+        (Times, 0) => g.mul(b)
+        (Times, _) => g.mul(x)
+        (Divide, 0) => g.div(b)
+        (Divide, _) => g.mul(self).div(b).scale(-1)
+      }
+      partial.sum_to(if index == 0 { x.dims() } else { b.dims() })
+    }
+    Matmul(dims) => {
+      let b : Expr = { graph: self.graph, id: node.args[1], }
+      dims.pullback(x, b, index, g)
+    }
+    Sum(axis~, mean~, ..) => {
+      let shape = x.dims()
+      let r = reduction(
+        Layout::dense(shape),
+        selected_axes(shape.length(), axis),
+      )
+      let d = if mean && r.inner.len > 0 {
+        g.scale(1.0 / r.inner.len.to_double())
+      } else {
+        g
+      }
+      d.reshape(r.keep).broadcast_to(shape)
+    }
+    Softmax(log~) =>
+      if self.dims().is_empty() {
+        g.sub(g)
+      } else if log {
+        g.sub(self.exp().mul(g.sum(axis=-1, keepdim=true)))
+      } else {
+        self.mul(g.sub(g.mul(self).sum(axis=-1, keepdim=true)))
+      }
+  }
+}
+
+///|
+fn Pointwise::pullback(
+  self : Pointwise,
+  x : Expr,
+  y : Expr,
+  g : Expr,
+) -> Expr raise TensorError {
+  match self {
+    MultiplyBy(v) => g.scale(v)
+    AddScalar(_) => g
+    Square => g.mul(x).scale(2)
+    Relu => g.mul(x.pointwise(Positive))
+    Tanh => g.mul(y.square().scale(-1).shift(1))
+    Sigmoid => g.mul(y).mul(y.scale(-1).shift(1))
+    Silu => {
+      let s = x.sigmoid()
+      g.mul(s).mul(x.mul(s.scale(-1).shift(1)).shift(1))
+    }
+    Gelu => g.mul(x.pointwise(GeluSlope))
+    Exp => g.mul(y)
+    Log => g.div(x)
+    Sqrt => g.div(y.scale(2))
+    GeluSlope | Positive =>
+      raise GradientError("only first-order gradients are supported")
+  }
+}
+
+///|
+/// Differentiate the logical operands and fold transposes into the products.
+/// Promote vectors just for the contraction and restore the original rank
+/// after summing broadcast batches.
+fn GemmShape::pullback(
+  self : GemmShape,
+  x : Expr,
+  y : Expr,
+  index : Int32,
+  grad : Expr,
+) -> Expr raise TensorError {
+  let a = if x.dims().length() == 1 { x.reshape([1, self.k]) } else { x }
+  let b = if y.dims().length() == 1 { y.reshape([self.k, 1]) } else { y }
+  let g = grad.reshape(self.batch + [self.m, self.n])
+  if index == 0 {
+    let da = if self.ta {
+      b.matmul(g, transpose_a=self.tb, transpose_b=true)
+    } else {
+      g.matmul(b, transpose_b=!self.tb)
+    }
+    da.sum_to(a.dims()).reshape(x.dims())
+  } else {
+    let db = if self.tb {
+      g.matmul(a, transpose_a=true, transpose_b=self.ta)
+    } else {
+      a.matmul(g, transpose_a=!self.ta)
+    }
+    db.sum_to(b.dims()).reshape(y.dims())
+  }
+}

@@ -98,6 +98,8 @@ fn Pointwise::eval(self : Pointwise, x : Tensor) -> Tensor {
     Sigmoid => x.sigmoid()
     Silu => x.silu()
     Gelu => x.gelu()
+    GeluSlope => x.map_raw(gelu_slope)
+    Positive => x.map_raw(v => if v > 0.0 { 1.0 } else { 0.0 })
     Exp => x.exp()
     Log => x.log()
     Sqrt => x.sqrt()
@@ -108,12 +110,16 @@ fn Pointwise::eval(self : Pointwise, x : Tensor) -> Tensor {
 fn Instruction::eval(
   self : Instruction,
   values : Array[Tensor?],
+  dtype : DType,
 ) -> Tensor raise TensorError {
   fn arg(i : Int32) -> Tensor {
     values[self.args[i]].unwrap()
   }
   match self.op {
     Input => abort("input in plan body")
+    Fill(value) => full(self.shape, value, dtype~)
+    Reshape => arg(0).reshape(self.shape)
+    Expand => arg(0).broadcast_to(self.shape)
     Map(op) => op.eval(arg(0))
     Zip(op) => arg(0).binary(arg(1), op)
     Matmul(dims) => {
@@ -144,10 +150,11 @@ pub fn Plan::run(
     check_dtype(inputs[0], x)
     values[i] = Some(x)
   }
+  let dtype = if inputs.is_empty() { F32 } else { inputs[0].dtype() }
   let remaining = self.uses.copy()
   for i in self.input_count..<self.nodes.length() {
     let node = self.nodes[i]
-    values[i] = Some(node.eval(values))
+    values[i] = Some(node.eval(values, dtype))
     for arg in node.args {
       remaining[arg] -= 1
       if remaining[arg] == 0 {

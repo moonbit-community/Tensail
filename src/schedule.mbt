@@ -42,6 +42,9 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
       continue
     }
     let node = self.nodes[i]
+    if node.op is Reshape {
+      continue
+    }
     if node.op is Matmul(_) {
       steps.push({ result: i, body: [i], args: node.args, partitions: 1, })
       continue
@@ -72,7 +75,12 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
       if fuse &&
         body.length() < MAX_STEP_OPS &&
         edges == self.uses[id] &&
-        (producer.op is Map(_) || producer.op is Zip(_)) &&
+        (
+          producer.op is Map(_) ||
+          producer.op is Zip(_) ||
+          producer.op is Expand ||
+          producer.op is Fill(_)
+        ) &&
         producer.shape == domain {
         absorbed[id] = true
         body.push(id)
@@ -136,14 +144,22 @@ fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
   for i in 0..<self.input_count {
     slots[i] = i
   }
+  // A dense reshape changes indexing metadata only. Count references
+  // against its original owner, even through chains of reshaped outputs.
+  let owners = Array::makei(self.nodes.length(), i => i)
+  for i, node in self.nodes {
+    if node.op is Reshape {
+      owners[i] = owners[node.args[0]]
+    }
+  }
   let live = Array::make(self.nodes.length(), 0)
   let returned = Array::make(self.nodes.length(), false)
   for out in self.outputs {
-    returned[out] = true
+    returned[owners[out]] = true
   }
   for step in steps {
     for arg in step.args {
-      live[arg] += 1
+      live[owners[arg]] += 1
     }
   }
   let capacities = []
@@ -177,11 +193,15 @@ fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
     slots[step.result] = self.input_count + slot
     // A destination is always disjoint from every source of the same step.
     for arg in step.args {
-      live[arg] -= 1
-      if live[arg] == 0 && arg >= self.input_count && !returned[arg] {
-        free.push(slots[arg] - self.input_count)
+      let owner = owners[arg]
+      live[owner] -= 1
+      if live[owner] == 0 && owner >= self.input_count && !returned[owner] {
+        free.push(slots[owner] - self.input_count)
       }
     }
+  }
+  for i, owner in owners {
+    slots[i] = slots[owner]
   }
   let partial_slot = self.input_count + capacities.length()
   if partials > 0 {

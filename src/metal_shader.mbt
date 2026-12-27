@@ -26,14 +26,12 @@ fn Pointwise::metal_expr(self : Pointwise, x : String) -> String {
     AddScalar(v) => "\{x} + \{metal_literal(v)}"
     Square => "\{x} * \{x}"
     Relu => "\{x} < 0.0f ? 0.0f : \{x}"
+    Positive => "\{x} > 0.0f ? 1.0f : 0.0f"
     Tanh => "tanh(\{x})"
     Sigmoid => "logistic(\{x})"
     Silu => "\{x} * logistic(\{x})"
-    Gelu => {
-      let scale = metal_literal(GELU_SCALE)
-      let cubic = metal_literal(GELU_CUBIC)
-      "0.5f * \{x} * (1.0f + tanh(\{scale} * \{x} * (1.0f + \{cubic} * \{x} * \{x})))"
-    }
+    Gelu => "0.5f * \{x} * (1.0f + gelu_tanh(\{x}))"
+    GeluSlope => "gelu_slope(\{x})"
     Exp => "exp(\{x})"
     Log => "log(\{x})"
     Sqrt => "sqrt(\{x})"
@@ -86,13 +84,18 @@ fn Step::load_function(
 ) -> (String, String) {
   let ndim = self.args.length()
   let params = Array::makei(ndim, i => "device const float *a\{i}")
-  let actuals = Array::makei(ndim, i => "a\{i}").join(", ")
+  let formal = if params.is_empty() { "" } else { ", " + params.join(", ") }
+  let actuals = Array::makei(ndim, i => ", a\{i}").join("")
   let domain = plan.nodes[target].shape
   let names : Map[Int32, String] = Map([])
   let lines = [
     METAL_PRELUDE,
+    "constant float gelu_scale = \{metal_literal(GELU_SCALE)};",
+    "constant float gelu_cubic = \{metal_literal(GELU_CUBIC)};",
+    "inline float gelu_tanh(float x) { return tanh(gelu_scale * x * (1.0f + gelu_cubic * x * x)); }",
+    "inline float gelu_slope(float x) { float t = gelu_tanh(x); if (abs(t) == 1.0f) return t > 0.0f ? 1.0f : 0.0f; return 0.5f * (1.0f + t + x * (1.0f - t * t) * gelu_scale * (1.0f + 3.0f * gelu_cubic * x * x)); }",
     "inline float logistic(float x) { float z = exp(-abs(x)); return (x >= 0.0f ? 1.0f : z) / (1.0f + z); }",
-    "inline float load_at(uint i, \{params.join(", ")}) {",
+    "inline float load_at(uint i\{formal}) {",
   ]
   for j, arg in self.args {
     let pos = metal_index(plan.nodes[arg].shape, domain, "i")
@@ -102,6 +105,8 @@ fn Step::load_function(
   for j, id in self.body {
     let node = plan.nodes[id]
     let expr = match node.op {
+      Fill(v) => metal_literal(v)
+      Expand => names[node.args[0]]
       Map(op) => op.metal_expr(names[node.args[0]])
       Zip(op) => {
         let sign = match op {
@@ -129,7 +134,7 @@ fn Step::map_shader(self : Step, plan : Plan, size : Int32) -> Shader {
   let source =
     $|\{head}
     $|kernel void tensail(\{args}, uint i [[thread_position_in_grid]]) {
-    $|    if (i < \{size}u) out[i] = load_at(i, \{params});
+    $|    if (i < \{size}u) out[i] = load_at(i\{params});
     $|}
   { source, groups: (size - 1) / 256 + 1, threads: 256, }
 }

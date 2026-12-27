@@ -243,8 +243,8 @@ pub fn Plan::metal(
     let slots = step.args.map(id => schedule.slots[id])
     let dest = schedule.slots[step.result]
     let shader = match node.op {
-      Input => abort("input in Metal schedule")
-      Map(_) | Zip(_) => step.map_shader(self, size)
+      Input | Reshape => abort("non-executable step in Metal schedule")
+      Fill(_) | Expand | Map(_) | Zip(_) => step.map_shader(self, size)
       Sum(axis~, mean~, ..) => step.sum_shader(self, size, axis, mean)
       Softmax(log~) => step.softmax_shader(self, size, log)
       Matmul(dims) => {

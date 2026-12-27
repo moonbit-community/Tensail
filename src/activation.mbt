@@ -80,23 +80,22 @@ fn gelu_tanh(x : Double) -> Double {
 }
 
 ///|
+fn gelu_slope(x : Double) -> Double {
+  let t = gelu_tanh(x)
+  if t == 1.0 {
+    return 1.0
+  }
+  if t == -1.0 {
+    return 0.0
+  }
+  0.5 *
+  (1.0 + t + x * (1.0 - t * t) * GELU_SCALE * (1.0 + 3.0 * GELU_CUBIC * x * x))
+}
+
+///|
 /// Gaussian error linear unit with the tanh approximation.
 pub fn Tensor::gelu(self : Tensor) -> Tensor {
-  self.map_with_grad(x => 0.5 * x * (1.0 + gelu_tanh(x)), derivative=x => {
-    let t = gelu_tanh(x)
-    if t == 1.0 {
-      return 1.0
-    }
-    if t == -1.0 {
-      return 0.0
-    }
-    0.5 *
-    (
-      1.0 +
-      t +
-      x * (1.0 - t * t) * GELU_SCALE * (1.0 + 3.0 * GELU_CUBIC * x * x)
-    )
-  })
+  self.map_with_grad(x => 0.5 * x * (1.0 + gelu_tanh(x)), derivative=gelu_slope)
 }
 
 ///|

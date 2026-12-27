@@ -80,7 +80,7 @@ fn Step::sum_shader(
       $|uint base = (output_id / \{stride}u) * \{width}u * \{stride}u + output_id % \{stride}u;
       $|float value = 0.0f;
       $|for (uint j = tid + (row % \{parts}u) * \{threads}u; j < \{width}u; j += \{threads * parts}u)
-      $|    value += load_at(base + j * \{stride}u, \{params});
+      $|    value += load_at(base + j * \{stride}u\{params});
       $|float total = block_sum(value, tid, lanes, partial);
       $|if (tid == 0) out[row] = \{answer};
     source
@@ -117,7 +117,7 @@ fn Step::softmax_shader(
       $|\{storage}
       $|float peak = -INFINITY;
       $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
-      $|    float v = load_at(base + j, \{params});
+      $|    float v = load_at(base + j\{params});
       $|    \{value} = v;
       $|    peak = max(peak, v);
       $|}

@@ -140,3 +140,32 @@ test "matrix barriers reuse two non-overlapping slots and preserve outputs" {
   assert_eq(stats.scratch_bytes, 288L)
   assert_eq(stats.intermediate_bytes, 864L)
 }
+
+///|
+test "dense graph reshapes alias through branches and never steal live storage" {
+  let g = @tensail.Graph()
+  let x = g.input([2, 3])
+  let dense = x.square().reshape([3, 2])
+  let flat = dense.reshape([-1])
+  let w = g.full([2, 2], 0.5)
+  let a = dense.matmul(w).matmul(w).relu()
+  let b = flat.reshape([1, 6]).broadcast_to([4, 6]).add(g.full([6], 2))
+  let p = g.compile([a, flat, b, dense, x.reshape([6])])
+  let input = @tensail.arange(6).reshape([3, 2]).t()
+  let outputs = p.run([input])
+  assert_true(outputs[1].shares_storage(outputs[3]))
+  assert_eq(outputs[1].to_array(), [0, 4, 16, 1, 9, 25])
+  assert_eq(outputs[2].shape(), [4, 6])
+  assert_eq(outputs[2].at([-1, -1]), 27)
+  assert_eq(outputs[0].to_array(), [2, 2, 8.5, 8.5, 17, 17])
+  assert_true(failure(() => x.reshape([7])) is @tensail.ShapeError(_))
+  assert_true(failure(() => x.broadcast_to([3, 3])) is @tensail.ShapeError(_))
+  let constant = @tensail.Graph()
+  let c = constant.full([3, 4], 0.5).exp().log()
+  let plan = constant.compile([c, c.sum()])
+  assert_close(plan.run([])[1], [6])
+  if @tensail.metal_metrics() is Some(_) {
+    compare_metal(p, [input])
+    compare_metal(plan, [])
+  }
+}
