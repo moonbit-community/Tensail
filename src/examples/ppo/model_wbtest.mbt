@@ -73,3 +73,55 @@ test "GAE distinguishes time limits from failures and stops across resets" {
   assert_true(values[2].is_close(0.1 + 0.99 * 0.5 - 0.4))
   assert_true(values[3].is_close(-0.8))
 }
+
+///|
+/// Gymnasium 1.4.0 CartPole-v1 unwrapped state after [1, 1, 0, 0, 1].
+test "CartPole dynamics match Gymnasium and count strict episode boundaries" {
+  let initial : State = {
+    position: 0.0125,
+    velocity: -0.3,
+    angle: 0.025,
+    angular_velocity: 0.07,
+    elapsed: 0,
+  }
+  let mut state = initial
+  for action in [1, 1, 0, 0, 1] {
+    state = state.advance(action)
+  }
+  let expected = [
+    -0.001958458320508813, -0.10622592416110763, 0.010082637984009171, -0.19298428187680183,
+  ]
+  for i, x in state.observe() {
+    assert_true((x - expected[i]).abs() < 1.0e-12)
+  }
+  assert_eq(state.elapsed, 5)
+  assert_false({ ..state, position: 2.4, angle: @math.PI / 15.0, }.failed())
+  assert_true({ ..state, position: -2.4001, }.failed())
+  assert_true({ ..state, angle: 0.21, }.failed())
+}
+
+///|
+test "a rollout bootstraps time limits, resets failures and supplies an optimizer batch" {
+  let rng = @ts.generator(5UL)
+  let net = agent(4, 8, 2, rng)
+  let start = { ..reset(rng), elapsed: HORIZON - 1, }
+  let (samples, _) = net.collect(start, 32, rng)
+  let final_obs = start.advance(samples[0].action).observe()
+  let (_, bootstrap) = net.forward(@ts.tensor(final_obs, [1, 4]), Eval)
+  assert_eq(samples[0].boundary, Some(bootstrap.item()))
+  let failed = { ..start, position: 2.399, velocity: 1.0, }
+  let (end, next) = net.collect(failed, 1, rng)
+  assert_eq(end[0].boundary, Some(0.0))
+  assert_eq(next.elapsed, 0)
+  let batch = minibatch(
+    samples,
+    advantages(samples),
+    rng.permutation(length=32),
+  )
+  assert_eq(batch.observations.shape(), [32, 4])
+  let stats = net.update(batch)
+  assert_eq(stats.step, 1)
+  assert_true(stats.grad_norm > 0 && stats.grad_norm.is_finite())
+  let score = net.evaluate(2)
+  assert_true(score >= 1 && score <= 500)
+}
