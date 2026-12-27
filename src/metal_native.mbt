@@ -1,0 +1,88 @@
+///|
+extern "c" fn graph_available() -> Bool = "tensail_graph_available"
+
+///|
+#borrow(handle)
+extern "c" fn graph_valid(handle : MetalHandle) -> Bool = "tensail_graph_valid"
+
+///|
+#borrow(data)
+extern "c" fn graph_upload(
+  data : FixedArray[Float],
+  offset : Int32,
+  n : Int32,
+) -> MetalHandle = "tensail_graph_upload"
+
+///|
+extern "c" fn graph_allocate(n : Int32) -> MetalHandle = "tensail_graph_allocate"
+
+///|
+#borrow(buffer, out)
+extern "c" fn graph_download(
+  buffer : MetalHandle,
+  out : FixedArray[Float],
+) -> Bool = "tensail_graph_download"
+
+///|
+#borrow(source, slots, error)
+extern "c" fn graph_compute(
+  source : Bytes,
+  slots : FixedArray[Int32],
+  groups : Int32,
+  threads : Int32,
+  error : FixedArray[Byte],
+) -> MetalHandle = "tensail_graph_compute"
+
+///|
+extern "c" fn graph_matmul(
+  a : Int32,
+  b : Int32,
+  c : Int32,
+  m : Int32,
+  n : Int32,
+  k : Int32,
+  batches : Int32,
+  ta : Bool,
+  tb : Bool,
+) -> MetalHandle = "tensail_graph_matmul"
+
+///|
+#borrow(steps, buffers)
+extern "c" fn graph_submit(
+  steps : FixedArray[MetalHandle],
+  buffers : FixedArray[MetalHandle],
+) -> MetalHandle = "tensail_graph_submit"
+
+///|
+#borrow(command, error)
+extern "c" fn graph_wait(
+  command : MetalHandle,
+  error : FixedArray[Byte],
+) -> Bool = "tensail_graph_wait"
+
+///|
+#borrow(out)
+extern "c" fn graph_metrics(out : FixedArray[Int64]) -> Unit = "tensail_graph_metrics"
+
+///|
+extern "c" fn graph_trim() -> Unit = "tensail_graph_trim"
+
+///|
+/// Force initialization of the loader before looking up the graph extension.
+let metal_driver : MetalDriver? = if blas_backend == Accelerate &&
+  graph_available() {
+  Some({
+    valid: graph_valid,
+    upload: graph_upload,
+    allocate: graph_allocate,
+    download: graph_download,
+    compute: graph_compute,
+    matmul: graph_matmul,
+    submit: graph_submit,
+    wait: graph_wait,
+    metrics: graph_metrics,
+    trim: graph_trim,
+  })
+} else {
+  None
+}

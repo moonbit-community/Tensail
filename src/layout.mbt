@@ -8,6 +8,7 @@ pub(all) suberror TensorError {
   DTypeError(String)
   GradientError(String)
   LinearAlgebraError(String)
+  DeviceError(String)
   InvalidArgument(String)
 }
 

@@ -1,0 +1,226 @@
+///|
+test "Metal upload, fused replay and readback use a strict device boundary" {
+  let g = @tensail.Graph()
+  let x = g.input([2, 3])
+  let w = g.input([4, 3])
+  let bias = g.input([4])
+  let y = x.linear(w, bias~).silu().scale(0.25).softmax()
+  let plan = g.compile([y])
+  let a = @tensail.arange(6).reshape([2, 3]).flip(0)
+  let b = @tensail.arange(12).reshape([3, 4]).t().shift(-4)
+  let c = @tensail.arange(8).narrow(0, 2, 4)
+  assert_true(failure(() => a.cast(F64).to_metal()) is @tensail.DTypeError(_))
+  assert_true(failure(() => a.track().to_metal()) is @tensail.GradientError(_))
+  guard @tensail.metal_metrics() is Some(_) else {
+    assert_true(failure(() => plan.metal()) is @tensail.DeviceError(_))
+    assert_true(failure(() => a.to_metal()) is @tensail.DeviceError(_))
+    return
+  }
+  let expected = plan.run([a, b, c])[0]
+  let before = @tensail.metal_metrics().unwrap()
+  let inputs = [a.to_metal(), b.to_metal(), c.to_metal()]
+  let device = plan.metal()
+  let out = device.run(inputs)[0]
+  assert_eq(out.shape(), [2, 4])
+  let after = @tensail.metal_metrics().unwrap()
+  assert_eq(after.uploaded_bytes - before.uploaded_bytes, 88L)
+  assert_eq(after.downloaded_bytes, before.downloaded_bytes)
+  assert_eq(after.steps - before.steps, 2L)
+  assert_eq(after.submissions - before.submissions, 1L)
+  assert_eq(after.completed - before.completed, 1L)
+  assert_close(out.download(), expected.to_array())
+  assert_close(
+    plan.metal(fuse=false).run(inputs)[0].download(),
+    expected.to_array(),
+  )
+}
+
+///|
+#cfg(target="native")
+test "a forced graph run must find the graph extension" {
+  if @env.get_env_var("TENSAIL_TEST_BACKEND") == Some("Metal") {
+    assert_true(@tensail.metal_metrics() is Some(_))
+  }
+}
+
+///|
+fn compare_metal(
+  plan : @tensail.Plan,
+  inputs : Array[@tensail.Tensor],
+  atol~ : Double = 1.0e-5,
+) -> Unit raise {
+  let args = inputs.map(x => x.to_metal())
+  let expected = plan.run(inputs.map(x => x.cast(F64)))
+  for fuse in [true, false] {
+    let results = plan.metal(fuse~).run(args)
+    assert_eq(results.length(), expected.length())
+    for i, result in results {
+      assert_eq(result.shape(), expected[i].shape())
+      assert_close(
+        result.download(),
+        expected[i].to_array(),
+        atol~,
+        rtol=5.0e-5,
+      )
+    }
+  }
+}
+
+///|
+test "Metal arithmetic handles fanout, repeated inputs and multi-axis broadcasting" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let g = @tensail.Graph()
+  let x = g.input([2, 1, 5, 1])
+  let y = g.input([3, 1, 7])
+  let z = g.input([])
+  let a = x.add(y).sub(z)
+  let b = a.square().shift(0.25).sqrt()
+  let c = a.mul(a).add(b).div(b).scale(0.125)
+  let d = c.tanh().sigmoid().gelu().exp().log().silu().relu()
+  let args = [
+    @tensail.arange(10).reshape([2, 1, 5, 1]).scale(-0.5),
+    @tensail.arange(21).reshape([3, 1, 7]).scale(0.25),
+    @tensail.scalar(0.75),
+  ]
+  compare_metal(g.compile([a, d, z, d, a.mul(a), d.log_softmax()]), args)
+  compare_metal(
+    g.compile([c.mean(axis=1, keepdim=true), b.sum(axis=-1), a.sum()]),
+    args,
+  )
+  let mut chain = a
+  for _ in 0..<40 {
+    chain = chain.scale(0.5).add(a)
+  }
+  compare_metal(g.compile([chain]), args)
+}
+
+///|
+test "Metal dense, transposed, folded and independent batch products" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  for
+    (xs, ys) in [
+      ([3, 17], [17, 5]),
+      ([4, 7, 9], [4, 9, 3]),
+      ([3, 2, 7, 11], [11, 5]),
+      ([2, 1, 17, 21], [3, 21, 19]),
+      ([13, 9], [2, 3, 9, 5]),
+    ] {
+    let x = @tensail.generate(xs, i => (i % 17 - 8).to_double() * 0.125)
+    let y = @tensail.generate(ys, i => (i % 23 - 11).to_double() * 0.25)
+    for (ta, tb) in [(false, false), (true, false), (true, true), (false, true)] {
+      let g = @tensail.Graph()
+      let a = if ta { x.t() } else { x }
+      let b = if tb { y.t() } else { y }
+      let lhs = g.input(a.shape())
+      let rhs = g.input(b.shape())
+      let out = lhs.matmul(rhs, transpose_a=ta, transpose_b=tb)
+      compare_metal(g.compile([out]), [a, b])
+    }
+  }
+  let g = @tensail.Graph()
+  let x = g.input([5])
+  let m = g.input([5, 5])
+  let pair = g.compile([x.matmul(x), m.matmul(x), x.matmul(m), m.matmul(m)])
+  compare_metal(pair, [@tensail.arange(5), padded_matrix(5, 5, F32)])
+}
+
+///|
+test "Metal stable row kernels span SIMD and threadgroup boundaries" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  for width in [1, 31, 64, 65, 127, 256, 511, 1024, 4097] {
+    let g = @tensail.Graph()
+    let x = g.input([3, width])
+    let logits = @tensail.generate([3, width], i => {
+      (i % 49 - 24).to_double() * 0.125
+    })
+    let rows = g.compile([
+      x.shift(10000).softmax(),
+      x.shift(-10000).log_softmax(),
+      x.square().mean(axis=-1),
+      x.scale(0.5).sum(axis=0),
+    ])
+    compare_metal(rows, [logits], atol=2.0e-5)
+  }
+}
+
+///|
+test "Metal empty, identity and zero inner dimension operations" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let g = @tensail.Graph()
+  let x = g.input([2, 0])
+  let y = g.input([0, 3])
+  let a = @tensail.zeros([2, 0])
+  let b = @tensail.zeros([0, 3])
+  let before = @tensail.metal_metrics().unwrap()
+  compare_metal(g.compile([x, x.relu(), x.softmax()]), [a, b])
+  assert_eq(@tensail.metal_metrics().unwrap().submissions, before.submissions)
+  compare_metal(g.compile([x.matmul(y), x.sum(), y.sum(axis=0)]), [a, b])
+  let mean = g.compile([x.mean()]).metal().run([a.to_metal(), b.to_metal()])
+  assert_true(mean[0].download().item().is_nan())
+}
+
+///|
+test "asynchronous jobs and early drops keep distinct leases through completion" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let graph = @tensail.Graph()
+  let x = graph.input([256, 257])
+  let y = x.scale(2).shift(1)
+  let z = y.square().sub(x)
+  let plan = graph.compile([z, y, y]).metal(fuse=false)
+  @tensail.trim_metal_cache()
+  let baseline = @tensail.metal_metrics().unwrap()
+  assert_eq(baseline.cached_bytes, 0L)
+  let jobs = []
+  let saved = @tensail.ones([256, 257]).to_metal()
+  for i in 0..<36 {
+    let a = @tensail.full([256, 257], i.to_double())
+    let job = plan.submit([a.to_metal()])
+    if i % 3 == 0 {
+      jobs.push((i, job))
+    }
+  }
+  let last = plan.run([saved])
+  let observed = @tensail.metal_metrics().unwrap()
+  assert_eq(observed.submissions - baseline.submissions, 37L)
+  assert_eq(observed.downloaded_bytes, baseline.downloaded_bytes)
+  // Another job can reuse the first job's scratch. It cannot overwrite any
+  // user-visible result while earlier submissions are being read in reverse.
+  while jobs.pop() is Some((i, job)) {
+    let out = job.wait()
+    let v = i.to_double()
+    let t = v * 2 + 1
+    assert_eq(out[0].download().at([255, 256]), t * t - v)
+    out[0] = saved
+    assert_eq(job.wait()[0].download().at([0, 0]), t * t - v)
+    assert_eq(out[1].download().at([3, 7]), t)
+    assert_eq(out[2].download().at([-1, -1]), t)
+  }
+  let before = @tensail.metal_metrics().unwrap()
+  for _ in 0..<8 {
+    let next = plan.run([last[0]])[0]
+    assert_eq(next.download().at([20, 0]), 281)
+  }
+  let after = @tensail.metal_metrics().unwrap()
+  assert_eq(after.failed, baseline.failed)
+  assert_eq(after.reuses - before.reuses, 8L * 3L)
+  assert_eq(after.allocations, before.allocations)
+  assert_true(after.cached_bytes > 0L)
+  @tensail.trim_metal_cache()
+  assert_eq(@tensail.metal_metrics().unwrap().cached_bytes, 0L)
+  assert_eq(last[0].download().at([0, 0]), 8)
+  assert_eq(saved.download().at([0, 0]), 1)
+}
+
+///|
+test "Metal rejects incompatible bindings before submitting any work" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let graph = @tensail.Graph()
+  let plan = graph.compile([graph.input([2, 2]).tanh()]).metal()
+  let bad = @tensail.ones([4]).to_metal()
+  let before = @tensail.metal_metrics().unwrap()
+  assert_true(failure(() => plan.submit([])) is @tensail.InvalidArgument(_))
+  assert_true(failure(() => plan.run([bad])) is @tensail.ShapeError(_))
+  let after = @tensail.metal_metrics().unwrap()
+  assert_eq(after.submissions, before.submissions)
+  assert_eq(after.allocations, before.allocations)
+}

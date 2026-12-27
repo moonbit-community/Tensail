@@ -44,7 +44,7 @@ the repository root. The plugin is independent of the MoonBit build.
 mkdir -p _build
 xcrun clang -O3 -Wall -Wextra -Werror -dynamiclib -fobjc-arc \
   -framework Foundation -framework Metal -framework MetalPerformanceShaders \
-  metal/sgemm.m -o _build/libtensail_metal.dylib
+  metal/*.m -o _build/libtensail_metal.dylib
 ```
 
 Enable it for one invocation with the absolute path of a trusted library.

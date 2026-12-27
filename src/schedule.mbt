@@ -1,0 +1,180 @@
+///|
+/// Static cost of the Metal schedule. A step encodes a compute kernel or
+/// a matrix operation. MPS may internally dispatch more than one kernel.
+/// Scratch excludes caller inputs, returned outputs and driver allocations.
+#derive(Debug, Eq)
+pub struct MetalSummary {
+  operations : Int32
+  steps : Int32
+  scratch_slots : Int32
+  scratch_bytes : Int64
+  intermediate_bytes : Int64
+}
+
+///|
+/// Inspect fusion and temporary storage without a GPU or a driver.
+pub fn Plan::metal_summary(self : Plan, fuse~ : Bool = true) -> MetalSummary {
+  self.schedule(fuse).summary
+}
+
+///|
+/// A step has one published result. The remaining operations in body
+/// compute thread-local values at a common logical index.
+priv struct Step {
+  result : Int32
+  body : Array[Int32]
+  args : Array[Int32]
+}
+
+///|
+/// With binary operators a tree of n operations has at most n + 1
+/// external operands. Leave room for the destination and stay well
+/// below Metal's per-kernel buffer argument limit.
+const MAX_STEP_OPS : Int32 = 15
+
+///|
+fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
+  let absorbed = Array::make(self.nodes.length(), false)
+  let steps = []
+  for i = self.nodes.length() - 1; i >= self.input_count; i = i - 1 {
+    if absorbed[i] {
+      continue
+    }
+    let node = self.nodes[i]
+    if node.op is Matmul(_) {
+      steps.push({ result: i, body: [i], args: node.args, })
+      continue
+    }
+    let domain = match node.op {
+      Sum(_) | Softmax(_) => self.nodes[node.args[0]].shape
+      _ => node.shape
+    }
+    let pending = node.args.copy()
+    let body = [i]
+    let args = []
+    // Visit producers in reverse topological order. When one is selected,
+    // every consumer in this group has already contributed its edge. A
+    // missing use belongs to another step or to a requested output.
+    while !pending.is_empty() {
+      let mut id = pending[0]
+      for arg in pending {
+        id = id.max(arg)
+      }
+      let mut edges = 0
+      for j = pending.length() - 1; j >= 0; j = j - 1 {
+        if pending[j] == id {
+          ignore(pending.remove(j))
+          edges += 1
+        }
+      }
+      let producer = self.nodes[id]
+      if fuse &&
+        body.length() < MAX_STEP_OPS &&
+        edges == self.uses[id] &&
+        (producer.op is Map(_) || producer.op is Zip(_)) &&
+        producer.shape == domain {
+        absorbed[id] = true
+        body.push(id)
+        pending.append(producer.args)
+      } else {
+        args.push(id)
+      }
+    }
+    steps.push({ result: i, body: body.rev(), args, })
+  }
+  steps.rev()
+}
+
+///|
+priv struct Schedule {
+  steps : Array[Step]
+  slots : Array[Int32]
+  capacities : Array[Int32]
+  summary : MetalSummary
+}
+
+///|
+/// Slot numbers start after the external inputs. Reuse the smallest free
+/// slot that fits, otherwise grow the largest free slot before allocation.
+fn reserve_slot(
+  free : Array[Int32],
+  capacities : Array[Int32],
+  size : Int32,
+) -> Int32 {
+  if free.is_empty() {
+    capacities.push(size)
+    return capacities.length() - 1
+  }
+  let mut best = 0
+  for i, slot in free {
+    let other = capacities[slot]
+    let current = capacities[free[best]]
+    if (current < size && other > current) || (other >= size && other < current) {
+      best = i
+    }
+  }
+  let slot = free.remove(best)
+  capacities[slot] = capacities[slot].max(size)
+  slot
+}
+
+///|
+fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
+  let steps = self.groups(fuse)
+  let slots = Array::make(self.nodes.length(), -1)
+  for i in 0..<self.input_count {
+    slots[i] = i
+  }
+  let live = Array::make(self.nodes.length(), 0)
+  let returned = Array::make(self.nodes.length(), false)
+  for out in self.outputs {
+    returned[out] = true
+  }
+  for step in steps {
+    for arg in step.args {
+      live[arg] += 1
+    }
+  }
+  let capacities = []
+  let free = []
+  let mut output_count = 0
+  let mut output_size = 0L
+  let mut intermediate_size = 0L
+  for step in steps {
+    let size = product(self.nodes[step.result].shape)
+    let slot = if returned[step.result] {
+      // A small escaping output should never pin an oversized scratch slot.
+      capacities.push(size)
+      output_count += 1
+      output_size += size.to_int64()
+      capacities.length() - 1
+    } else {
+      intermediate_size += size.to_int64()
+      reserve_slot(free, capacities, size)
+    }
+    slots[step.result] = self.input_count + slot
+    // A destination is always disjoint from every source of the same step.
+    for arg in step.args {
+      live[arg] -= 1
+      if live[arg] == 0 && arg >= self.input_count && !returned[arg] {
+        free.push(slots[arg] - self.input_count)
+      }
+    }
+  }
+  let mut total = 0L
+  for size in capacities {
+    total += size.to_int64()
+  }
+  {
+    steps,
+    slots,
+    capacities,
+    summary: {
+      operations: self.nodes.length() - self.input_count,
+      steps: steps.length(),
+      scratch_slots: capacities.length() - output_count,
+      scratch_bytes: (total - output_size) * 4L,
+      intermediate_bytes: intermediate_size * 4L,
+    },
+  }
+}

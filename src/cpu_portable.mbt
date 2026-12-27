@@ -71,3 +71,6 @@ fn raw_floats(length : Int32) -> FixedArray[Float] {
 fn raw_doubles(length : Int32) -> FixedArray[Double] {
   FixedArray::make(length, 0.0)
 }
+
+///|
+let metal_driver : MetalDriver? = None

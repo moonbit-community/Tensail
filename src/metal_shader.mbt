@@ -1,0 +1,148 @@
+///|
+/// Source is generated from the closed set of graph operations. No user
+/// strings enter a shader. Names are local to a step so equivalent steps
+/// can share a pipeline even if they have different graph and storage IDs.
+priv struct Shader {
+  source : String
+  groups : Int32
+  threads : Int32
+}
+
+///|
+const METAL_PRELUDE : String = "#include <metal_stdlib>\nusing namespace metal;\n"
+
+///|
+/// Preserve signed zero, infinities and NaNs without relying on a textual
+/// representation of a floating-point literal.
+fn metal_literal(value : Double) -> String {
+  let bits = Float::from_double(value).reinterpret_as_uint()
+  "as_type<float>(\{bits}u)"
+}
+
+///|
+fn Pointwise::metal_expr(self : Pointwise, x : String) -> String {
+  match self {
+    MultiplyBy(v) => "\{x} * \{metal_literal(v)}"
+    AddScalar(v) => "\{x} + \{metal_literal(v)}"
+    Square => "\{x} * \{x}"
+    Relu => "\{x} < 0.0f ? 0.0f : \{x}"
+    Tanh => "tanh(\{x})"
+    Sigmoid => "logistic(\{x})"
+    Silu => "\{x} * logistic(\{x})"
+    Gelu => {
+      let scale = metal_literal(GELU_SCALE)
+      let cubic = metal_literal(GELU_CUBIC)
+      "0.5f * \{x} * (1.0f + tanh(\{scale} * \{x} * (1.0f + \{cubic} * \{x} * \{x})))"
+    }
+    Exp => "exp(\{x})"
+    Log => "log(\{x})"
+    Sqrt => "sqrt(\{x})"
+  }
+}
+
+///|
+/// Map a linear index into a dense input, skipping broadcast axes. Products
+/// fit signed Int32 by construction. Metal uses uint for the final partial
+/// threadgroup, which may extend beyond the signed element limit.
+fn metal_index(
+  input : ArrayView[Int32],
+  domain : ArrayView[Int32],
+  index : String,
+) -> String {
+  let size = product(input)
+  if size <= 1 {
+    return "0u"
+  }
+  if size == product(domain) {
+    return index
+  }
+  let mut stride = 1
+  let mut step = 1
+  let terms = []
+  for i = input.length() - 1; i >= 0; i = i - 1 {
+    if input[i] > 1 {
+      terms.push("((\{index} / \{stride}u) % \{input[i]}u) * \{step}u")
+      step *= input[i]
+    }
+    stride *= domain[i + domain.length() - input.length()]
+  }
+  terms.join(" + ")
+}
+
+///|
+fn metal_arguments(n : Int32) -> String {
+  let args = Array::makei(n, i => "device const float *a\{i} [[buffer(\{i})]]")
+  args.push("device float *out [[buffer(\{n})]]")
+  args.join(", ")
+}
+
+///|
+/// Return the inline map function and its argument list. Reductions call
+/// this function at their load index, keeping intermediate values in registers.
+fn Step::load_function(
+  self : Step,
+  plan : Plan,
+  target : Int32,
+) -> (String, String) {
+  let ndim = self.args.length()
+  let params = Array::makei(ndim, i => "device const float *a\{i}")
+  let actuals = Array::makei(ndim, i => "a\{i}").join(", ")
+  let domain = plan.nodes[target].shape
+  let names : Map[Int32, String] = Map([])
+  let lines = [
+    METAL_PRELUDE,
+    "inline float logistic(float x) { float z = exp(-abs(x)); return (x >= 0.0f ? 1.0f : z) / (1.0f + z); }",
+    "inline float load_at(uint i, \{params.join(", ")}) {",
+  ]
+  for j, arg in self.args {
+    let pos = metal_index(plan.nodes[arg].shape, domain, "i")
+    names[arg] = "v\{j}"
+    lines.push("float v\{j} = a\{j}[\{pos}];")
+  }
+  for j, id in self.body {
+    let node = plan.nodes[id]
+    let expr = match node.op {
+      Map(op) => op.metal_expr(names[node.args[0]])
+      Zip(op) => {
+        let sign = match op {
+          Plus => "+"
+          Minus => "-"
+          Times => "*"
+          Divide => "/"
+        }
+        "\{names[node.args[0]]} \{sign} \{names[node.args[1]]}"
+      }
+      _ => continue
+    }
+    let name = "v\{ndim + j}"
+    lines.push("float \{name} = \{expr};")
+    names[id] = name
+  }
+  lines.push("return \{names[target]};\n}\n")
+  (lines.join("\n"), actuals)
+}
+
+///|
+fn Step::map_shader(self : Step, plan : Plan, size : Int32) -> Shader {
+  let (head, params) = self.load_function(plan, self.result)
+  let args = metal_arguments(self.args.length())
+  let source =
+    $|\{head}
+    $|kernel void tensail(\{args}, uint i [[thread_position_in_grid]]) {
+    $|    if (i < \{size}u) out[i] = load_at(i, \{params});
+    $|}
+  { source, groups: (size - 1) / 256 + 1, threads: 256, }
+}
+
+///|
+/// A sum with zero width or a GEMM with zero inner dimension still has a
+/// nonempty destination. Never read uninitialized scratch in these cases.
+fn Step::fill_shader(self : Step, n : Int32, value : String) -> Shader {
+  let args = metal_arguments(self.args.length())
+  let source =
+    $|\{METAL_PRELUDE}
+    $|kernel void tensail(\{args}, uint i [[thread_position_in_grid]]) {
+    $|    if (i < \{n}u) out[i] = \{value};
+    $|}
+  { source, groups: (n - 1) / 256 + 1, threads: 256, }
+}

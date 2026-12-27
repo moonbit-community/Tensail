@@ -52,7 +52,8 @@ jobs:
         run: |
           xcrun clang -O3 -Wall -Wextra -Werror -dynamiclib -fobjc-arc \
             -framework Foundation -framework Metal -framework MetalPerformanceShaders \
-            metal/sgemm.m -o "$RUNNER_TEMP/libtensail_metal.dylib"
+            metal/*.m -o "$RUNNER_TEMP/libtensail_metal.dylib"
+          echo "TENSAIL_METAL=$RUNNER_TEMP/libtensail_metal.dylib" >> "$GITHUB_ENV"
       - run: moon check --deny-warn --target ${{ matrix.target }}
       - run: moon test --deny-warn --target ${{ matrix.target }}
       - run: moon test --deny-warn --release --target ${{ matrix.target }}

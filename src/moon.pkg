@@ -1,6 +1,7 @@
 import {
   "moonbitlang/core/double",
   "moonbitlang/core/int",
+  "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/math",
   "moonbitlang/core/random",
   "moonbitlang/core/ref",
@@ -18,6 +19,7 @@ import {
 options(
   "native-stub": [ "cpu.c" ],
   targets: {
+    "metal_native.mbt": [ "native", "llvm" ],
     "cpu_native.mbt": [ "native", "llvm" ],
     "cpu_portable.mbt": [ "wasm", "wasm-gc", "js" ],
   },

@@ -39,6 +39,8 @@ pub fn linspace(Double, Double, Int32, dtype? : DType, requires_grad? : Bool) ->
 
 pub fn mask(ArrayView[Bool], ArrayView[Int32]) -> Mask raise TensorError
 
+pub fn metal_metrics() -> MetalMetrics?
+
 pub fn metal_stats() -> MetalStats?
 
 pub fn ones(ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
@@ -53,6 +55,8 @@ pub fn stack(ArrayView[Tensor], axis? : Int32) -> Tensor raise TensorError
 
 pub fn tensor(ArrayView[Double], ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
+pub fn trim_metal_cache() -> Unit
+
 pub fn zeros(ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
 // Errors
@@ -64,6 +68,7 @@ pub(all) suberror TensorError {
   DTypeError(String)
   GradientError(String)
   LinearAlgebraError(String)
+  DeviceError(String)
   InvalidArgument(String)
 }
 
@@ -138,6 +143,26 @@ pub fn Mask::shape(Self) -> Array[Int32]
 pub fn Mask::to_array(Self) -> Array[Bool]
 pub fn Mask::to_tensor(Self, dtype? : DType) -> Tensor
 
+type MetalJob
+pub fn MetalJob::wait(Self) -> Array[MetalTensor] raise TensorError
+
+#derive(Eq, @debug.Debug)
+pub struct MetalMetrics {
+  allocations : Int64
+  reuses : Int64
+  cached_bytes : Int64
+  uploaded_bytes : Int64
+  downloaded_bytes : Int64
+  submissions : Int64
+  completed : Int64
+  failed : Int64
+  steps : Int64
+}
+
+type MetalPlan
+pub fn MetalPlan::run(Self, ArrayView[MetalTensor]) -> Array[MetalTensor] raise TensorError
+pub fn MetalPlan::submit(Self, ArrayView[MetalTensor]) -> MetalJob raise TensorError
+
 #derive(Eq, @debug.Debug)
 pub struct MetalStats {
   min_dim : Int32
@@ -145,8 +170,23 @@ pub struct MetalStats {
   fallbacks : Int64
 }
 
+#derive(Eq, @debug.Debug)
+pub struct MetalSummary {
+  operations : Int32
+  steps : Int32
+  scratch_slots : Int32
+  scratch_bytes : Int64
+  intermediate_bytes : Int64
+}
+
+type MetalTensor
+pub fn MetalTensor::download(Self) -> Tensor raise TensorError
+pub fn MetalTensor::shape(Self) -> Array[Int32]
+
 type Plan
 pub fn Plan::input_shapes(Self) -> Array[Array[Int32]]
+pub fn Plan::metal(Self, fuse? : Bool) -> MetalPlan raise TensorError
+pub fn Plan::metal_summary(Self, fuse? : Bool) -> MetalSummary
 pub fn Plan::output_shapes(Self) -> Array[Array[Int32]]
 pub fn Plan::run(Self, ArrayView[Tensor]) -> Array[Tensor] raise TensorError
 
@@ -263,6 +303,7 @@ pub fn Tensor::tanh(Self) -> Self
 pub fn Tensor::tensordot(Self, Self, ArrayView[Int32], ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::to_array(Self) -> Array[Double]
 pub fn Tensor::to_floats(Self) -> Array[Float]
+pub fn Tensor::to_metal(Self) -> MetalTensor raise TensorError
 pub fn Tensor::topk(Self, Int32, axis? : Int32, largest? : Bool) -> (Self, Indices) raise TensorError
 pub fn Tensor::trace(Self) -> Self raise TensorError
 pub fn Tensor::track(Self) -> Self

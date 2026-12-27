@@ -101,3 +101,42 @@ test "plan compilation and evaluation are iterative" {
   let plan = graph.compile([y, input])
   assert_eq(plan.run([@tensail.scalar(9)])[0].item(), 10009)
 }
+
+///|
+test "only private pointwise values fuse, including internal fanout" {
+  let graph = @tensail.Graph()
+  let x = graph.input([8, 32])
+  let b = graph.input([32])
+  let a = x.add(b)
+  ignore(a.tanh())
+  let y = a.mul(a).add(a.relu()).scale(0.25)
+  let plan = graph.compile([y])
+  let fused = plan.metal_summary()
+  assert_eq(fused.operations, 5)
+  assert_eq(fused.steps, 1)
+  assert_eq(fused.scratch_bytes, 0L)
+  let plain = plan.metal_summary(fuse=false)
+  assert_eq(plain.steps, 5)
+  assert_eq(plain.intermediate_bytes, 4096L)
+  assert_eq(plain.scratch_slots, 3)
+  let paired = graph.compile([y, a, a]).metal_summary()
+  assert_eq(paired.steps, 2)
+  assert_eq(paired.scratch_bytes, 0L)
+  let rows = graph.compile([y.softmax()]).metal_summary()
+  assert_eq(rows.steps, 1)
+}
+
+///|
+test "matrix barriers reuse two non-overlapping slots and preserve outputs" {
+  let graph = @tensail.Graph()
+  let x = graph.input([6, 6])
+  let mut y = x
+  for _ in 0..<7 {
+    y = y.matmul(x)
+  }
+  let stats = graph.compile([x, y]).metal_summary()
+  assert_eq(stats.steps, 7)
+  assert_eq(stats.scratch_slots, 2)
+  assert_eq(stats.scratch_bytes, 288L)
+  assert_eq(stats.intermediate_bytes, 864L)
+}
