@@ -250,6 +250,18 @@ test "shared weight VJPs reuse packed inputs through flattening" {
     let joint = p.autocast(dtype).with_gradients([1], seed=true)
     let args = [x, w, dy]
     check_plan_outputs(joint, args, [y, grad])
+    let all = p.with_gradients([0, 1], seed=true).autocast(dtype)
+    let rounded = dy.cast(dtype).cast(F32)
+    check_plan_outputs(all, args, [
+      y,
+      rounded.matmul(b),
+      rounded.reshape([12, 5]).t().matmul(a.reshape([12, 7])),
+    ])
+    // The seed supplies one extra packed buffer, shared by both adjoints.
+    assert_eq(
+      all.metal_summary().intermediate_bytes,
+      joint.metal_summary().intermediate_bytes + dy.cast(dtype).nbytes(),
+    )
     assert_eq(
       joint.metal_summary().intermediate_bytes,
       p.autocast(dtype).metal_summary().intermediate_bytes,
@@ -265,4 +277,15 @@ test "shared weight VJPs reuse packed inputs through flattening" {
       assert_close(result[1].download(), grad.to_array(), atol=1.0e-5)
     }
   }
+}
+
+///|
+test "operand packing cannot make an invalid no-copy view appear dense" {
+  let sample = @tensail.ones([2, 3])
+  let strided = @tensail.arange(6).reshape([3, 2]).t()
+  let p = @tensail.capture([sample], xs => {
+    let v = xs[0].view([6]).reshape([2, 3])
+    [v.matmul(xs[0].t())]
+  }).autocast(BF16)
+  assert_true(failure(() => p.run([strided])) is @tensail.ShapeError(_))
 }

@@ -38,9 +38,20 @@ fn Plan::lower_products(self : Plan, kind : Half?) -> Plan {
     if packed.get(x.id) is Some(p) {
       return p
     }
-    let p = x.pack(format)
-    packed[x.id] = p
-    p
+    // Packing preserves logical order. Share it across the flattened
+    // shapes used by weight gradients, but never bypass a no-copy view
+    // whose stride check must still be performed on the original input.
+    let mut source = x
+    while graph.nodes[source.id].op is Reshape(copy=true) {
+      source = { graph, id: graph.nodes[source.id].args[0], }
+    }
+    let base = packed.get_or_init(source.id, () => source.pack(format))
+    if source.id == x.id {
+      return base
+    }
+    let view = graph.record(Reshape(copy=true), [base.id], x.dims())
+    packed[x.id] = view
+    view
   }
   for i in self.input_count..<self.nodes.length() {
     let node = self.nodes[i]
