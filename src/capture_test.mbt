@@ -264,3 +264,21 @@ test "causal softmax masks invalid logits before normalization and fuses adjacen
     check_plan_outputs(empty.compile([y]), [t], [t])
   }
 }
+
+///|
+test "captured multi-axis reductions narrow once and snapshot the axis list" {
+  let x = @tensail.tensor(
+    [40000, 2, -40000, 4, 40000, 6, -40000, 8],
+    [2, 2, 2],
+    dtype=F16,
+  )
+  let axes = [0, 1]
+  let p = @tensail.capture([x], xs => [xs[0].sum_axes(axes)])
+  axes[1] = 2
+  assert_eq(p.run([x])[0].to_array(), [0.0, 20.0])
+  assert_eq(p.metal_summary().steps, 1)
+  let b = @tensail.zeros([2], dtype=F16)
+  let add = @tensail.capture([x, b], xs => [xs[0].add(xs[1])])
+  let grad = add.with_gradients([1], seed=true).run([x, b, x])[1]
+  assert_eq(grad.to_array(), [0.0, 20.0])
+}

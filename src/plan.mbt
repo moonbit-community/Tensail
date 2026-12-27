@@ -186,10 +186,7 @@ fn Instruction::eval(
       let b = if dims.tb { arg(1).t() } else { arg(1) }
       a.matmul(b)
     }
-    Sum(axis~, keepdim~, mean~) => {
-      let x = arg(0)
-      x.reduce_sum(selected_axes(x.rank(), axis), keepdim, mean)
-    }
+    Sum(axes~, keepdim~, mean~) => arg(0).reduce_sum(axes, keepdim, mean)
     NormGrad(suffix~, eps~, center~) =>
       arg(0).normalize_suffix(suffix, eps, center, adjoint=arg(1))
     Normalize(suffix~, eps~, center~) =>

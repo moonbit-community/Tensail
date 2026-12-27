@@ -187,18 +187,7 @@ fn Tensor::reduce_sum(
   if recording.val is Some(r) {
     let x = r.require(self)
     let out = r.eager(() => self.reduce_sum(axes, keepdim, mean))
-    let y = if axes.length() == self.rank() {
-      x.reduce(None, keepdim, mean)
-    } else if axes.length() == 1 {
-      x.reduce(Some(axes[0]), keepdim, mean)
-    } else {
-      let mut reduced = x
-      for axis in axes {
-        reduced = reduced.reduce(Some(axis), true, mean)
-      }
-      reduced.reshape(out.layout.shape)
-    }
-    return recorded(out, y)
+    return recorded(out, x.reduce_sum(axes, keepdim, mean))
   }
   let plan = reduction(self.layout, axes)
   let shape = if keepdim { plan.keep } else { plan.outer.shape }
@@ -270,12 +259,18 @@ fn Tensor::sum_to(
   if self.layout.shape == shape {
     return self
   }
-  let lead = self.rank() - shape.length()
+  self.sum_axes(broadcast_axes(self.layout.shape, shape)).reshape(shape)
+}
+
+///|
+/// Axes replicated when the smaller shape was expanded to the result.
+fn broadcast_axes(result : Array[Int32], shape : Array[Int32]) -> Array[Int32] {
+  let lead = result.length() - shape.length()
   let axes = []
-  for i, n in self.layout.shape {
-    if i < lead || (n != 1 && shape[i - lead] == 1) {
+  for i, n in result {
+    if n != 1 && (i < lead || shape[i - lead] == 1) {
       axes.push(i)
     }
   }
-  self.sum_axes(axes).reshape(shape)
+  axes
 }

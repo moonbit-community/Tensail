@@ -1,17 +1,22 @@
 ///|
-/// A device view that changes linear order needs distinct source and
-/// destination buffers. Fold constant singleton axes out of the index.
-fn view_shader(size : Int32, layout : Layout) -> Shader {
+/// Fold singleton axes out of a logical-to-physical offset expression.
+fn Layout::metal_position(layout : Layout, index : String) -> String {
   let mut stride = 1
   let terms = ["\{layout.offset}u"]
   for i = layout.shape.length() - 1; i >= 0; i = i - 1 {
     let n = layout.shape[i]
     if n > 1 {
-      terms.push("((i / \{stride}u) % \{n}u) * \{layout.strides[i]}u")
+      terms.push("((\{index} / \{stride}u) % \{n}u) * \{layout.strides[i]}u")
       stride *= n
     }
   }
-  let index = terms.join(" + ")
+  terms.join(" + ")
+}
+
+///|
+/// A device view changing linear order requires a separate destination.
+fn view_shader(size : Int32, layout : Layout) -> Shader {
+  let index = layout.metal_position("i")
   let source =
     $|\{METAL_PRELUDE}
     $|kernel void tensail(\{metal_arguments(1)}, uint i [[thread_position_in_grid]]) {

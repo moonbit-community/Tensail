@@ -54,17 +54,12 @@ fn Step::sum_shader(
   self : Step,
   plan : Plan,
   rows : Int32,
-  axis : Int32?,
+  axes : Array[Int32],
   mean : Bool,
 ) -> Shader raise TensorError {
   let shape = plan.nodes[plan.nodes[self.result].args[0]].shape
-  let (width, stride) = match axis {
-    None => (product(shape), 1)
-    Some(d) => {
-      let i = axis_index(d, shape.length())
-      (shape[i], product(shape[i + 1:]))
-    }
-  }
+  let r = reduction(Layout::dense(shape), axes)
+  let width = r.inner.len
   if width == 0 {
     return self.fill_shader(rows, if mean { "NAN" } else { "0.0f" })
   }
@@ -74,16 +69,27 @@ fn Step::sum_shader(
   } else {
     "total"
   }
-  if stride >= 8 && width >= 32 {
+  let (block, stride) = r.inner.run()
+  if block == width && stride >= 8 && width >= 32 {
     return self.column_shader(plan, rows, width, stride, answer)
+  }
+  // Consecutive reduced dimensions have a single stride. For separated
+  // dimensions compute both offsets from the same layouts as the host.
+  let (base, offset) = if block == width {
+    (
+      "(output_id / \{stride}u) * \{width}u * \{stride}u + output_id % \{stride}u",
+      "j * \{stride}u",
+    )
+  } else {
+    (r.outer.metal_position("output_id"), r.inner.metal_position("j"))
   }
   self.row_shader(plan, rows * parts, width, (params, threads) => {
     let source =
       $|uint output_id = row / \{parts}u;
-      $|uint base = (output_id / \{stride}u) * \{width}u * \{stride}u + output_id % \{stride}u;
+      $|uint base = \{base};
       $|float value = 0.0f;
       $|for (uint j = tid + (row % \{parts}u) * \{threads}u; j < \{width}u; j += \{threads * parts}u)
-      $|    value += load_at(base + j * \{stride}u\{params});
+      $|    value += load_at(base + \{offset}\{params});
       $|float total = block_sum(value, tid, lanes, partial);
       $|if (tid == 0) out[row] = \{answer};
     source

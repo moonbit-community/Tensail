@@ -299,3 +299,32 @@ test "shared matrix gradients contract all rows before narrowing" {
     assert_eq(p.metal_summary().intermediate_bytes, 0L)
   }
 }
+
+///|
+test "multi-axis plans and adjoints reduce contiguous, disjoint and empty dimensions" {
+  for
+    (shape, axes) in [
+      ([2, 3, 7, 5], [0, -2]),
+      ([3, 11, 17], [1, 0]),
+      ([2, 1, 7, 3], [1, 3]),
+      ([2, 0, 3, 5], [2, 0]),
+      ([4, 2, 1], [-1]),
+    ] {
+    let g = @tensail.Graph()
+    let x = g.input(shape)
+    check_graph_gradients(g, [x], x.square().mean_axes(axes, keepdim=true))
+  }
+  let g = @tensail.Graph()
+  let x = g.input([33, 2, 257])
+  let axes = [-1, 0]
+  let a = x.shift(1).sum_axes(axes)
+  let b = x.square().mean_axes(axes, keepdim=true)
+  let p = g.compile([a, b])
+  let t = @tensail.generate(x.shape(), i => (i % 7 - 3).to_double() / 4)
+  check_plan_outputs(p, [t], [
+    t.shift(1).sum_axes(axes),
+    t.square().mean_axes(axes, keepdim=true),
+  ])
+  assert_true(failure(() => x.sum_axes([0, -3])) is @tensail.ShapeError(_))
+  assert_true(failure(() => x.mean_axes([3])) is @tensail.AxisError(_))
+}

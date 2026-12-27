@@ -36,7 +36,7 @@ priv enum Operation {
   Pack(Half)
   Matmul(GemmShape)
   Affine(GemmShape)
-  Sum(axis~ : Int32?, keepdim~ : Bool, mean~ : Bool)
+  Sum(axes~ : Array[Int32], keepdim~ : Bool, mean~ : Bool)
   Softmax(Normalization)
   Normalize(suffix~ : Array[Int32], eps~ : Double, center~ : Bool)
   NormGrad(suffix~ : Array[Int32], eps~ : Double, center~ : Bool)
@@ -252,20 +252,23 @@ pub fn Expr::linear(
 }
 
 ///|
-fn Expr::reduce(
+fn Expr::reduce_sum(
   self : Expr,
-  axis : Int32?,
+  axes : ArrayView[Int32],
   keepdim : Bool,
   mean : Bool,
 ) -> Expr raise TensorError {
   let layout = Layout::dense(self.dims())
-  let axes = selected_axes(self.dims().length(), axis)
   if axes.is_empty() {
     return self
   }
   let r = reduction(layout, axes)
   let shape = if keepdim { r.keep } else { r.outer.shape }
-  self.graph.record(Sum(axis~, keepdim~, mean~), [self.id], shape)
+  self.graph.record(
+    Sum(axes=axes.to_owned(), keepdim~, mean~),
+    [self.id],
+    shape,
+  )
 }
 
 ///|
@@ -275,7 +278,17 @@ pub fn Expr::sum(
   axis? : Int32,
   keepdim~ : Bool = false,
 ) -> Expr raise TensorError {
-  self.reduce(axis, keepdim, false)
+  self.reduce_sum(selected_axes(self.dims().length(), axis), keepdim, false)
+}
+
+///|
+/// Reduce a set of distinct axes in one sum, including nonadjacent axes.
+pub fn Expr::sum_axes(
+  self : Expr,
+  axes : ArrayView[Int32],
+  keepdim~ : Bool = false,
+) -> Expr raise TensorError {
+  self.reduce_sum(axes, keepdim, false)
 }
 
 ///|
@@ -285,7 +298,17 @@ pub fn Expr::mean(
   axis? : Int32,
   keepdim~ : Bool = false,
 ) -> Expr raise TensorError {
-  self.reduce(axis, keepdim, true)
+  self.reduce_sum(selected_axes(self.dims().length(), axis), keepdim, true)
+}
+
+///|
+/// Average over distinct axes, dividing once by the full reduction size.
+pub fn Expr::mean_axes(
+  self : Expr,
+  axes : ArrayView[Int32],
+  keepdim~ : Bool = false,
+) -> Expr raise TensorError {
+  self.reduce_sum(axes, keepdim, true)
 }
 
 ///|

@@ -135,6 +135,7 @@ pub fn Expr::log(Self) -> Self
 pub fn Expr::log_softmax(Self) -> Self
 pub fn Expr::matmul(Self, Self, transpose_a? : Bool, transpose_b? : Bool) -> Self raise TensorError
 pub fn Expr::mean(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
+pub fn Expr::mean_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
 pub fn Expr::mul(Self, Self) -> Self raise TensorError
 pub fn Expr::permute(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Expr::relu(Self) -> Self
@@ -151,6 +152,7 @@ pub fn Expr::sqrt(Self) -> Self
 pub fn Expr::square(Self) -> Self
 pub fn Expr::sub(Self, Self) -> Self raise TensorError
 pub fn Expr::sum(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
+pub fn Expr::sum_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
 pub fn Expr::t(Self) -> Self raise TensorError
 pub fn Expr::tanh(Self) -> Self
 pub fn Expr::transpose(Self, Int32, Int32) -> Self raise TensorError

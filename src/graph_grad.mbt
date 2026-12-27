@@ -81,17 +81,7 @@ fn Expr::sum_to(self : Expr, shape : Array[Int32]) -> Expr raise TensorError {
   if source == shape {
     return self
   }
-  if product(shape) == 1 {
-    return self.sum().reshape(shape)
-  }
-  let lead = source.length() - shape.length()
-  let mut result = self
-  for i, size in source {
-    if size != 1 && (i < lead || shape[i - lead] == 1) {
-      result = result.sum(axis=i, keepdim=true)
-    }
-  }
-  result.reshape(shape)
+  self.sum_axes(broadcast_axes(source, shape)).reshape(shape)
 }
 
 ///|
@@ -131,12 +121,9 @@ fn Expr::pullback(
       let b : Expr = { graph: self.graph, id: node.args[1], }
       dims.pullback(x, b, index, g)
     }
-    Sum(axis~, mean~, ..) => {
+    Sum(axes~, mean~, ..) => {
       let shape = x.dims()
-      let r = reduction(
-        Layout::dense(shape),
-        selected_axes(shape.length(), axis),
-      )
+      let r = reduction(Layout::dense(shape), axes)
       let d = if mean && r.inner.len > 0 {
         g.scale(1.0 / r.inner.len.to_double())
       } else {
