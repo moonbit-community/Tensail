@@ -10,6 +10,11 @@ import {
   "moonbitlang/core/bench",
 } for "test"
 
+#cfg(target="native")
+import {
+  "moonbitlang/core/env",
+} for "test"
+
 options(
   "native-stub": [ "cpu.c" ],
   targets: {

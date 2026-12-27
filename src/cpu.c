@@ -14,6 +14,8 @@
 #include <dlfcn.h>
 #endif
 
+#include "metal_loader.h"
+
 // LP64 CBLAS uses 32-bit dimensions. Only the MoonBit module initializer
 // resolves these pointers, and no MoonBit memory survives a call.
 typedef void (*sgemm_fn)(int, int, int, int, int, int, float, const float *,
@@ -47,6 +49,7 @@ MOONBIT_FFI_EXPORT int32_t tensail_init_blas(void) {
     if (!lib) return 0;
     const int backend = 1;
     accelerate = lib;
+    init_metal();
     sgemm = (sgemm_fn)dlsym(lib, "cblas_sgemm$NEWLAPACK");
     dgemm = (dgemm_fn)dlsym(lib, "cblas_dgemm$NEWLAPACK");
     if (sgemm && dgemm) {
@@ -90,6 +93,15 @@ MOONBIT_FFI_EXPORT void tensail_sgemm(
     const float *a, const float *b, float *c, int32_t ao, int32_t bo,
     int32_t co, int32_t m, int32_t n, int32_t k, int32_t lda, int32_t ldb,
     int32_t ta, int32_t tb) {
+#ifdef __APPLE__
+    if (metal_sgemm && m >= metal_min_dim && n >= metal_min_dim && k >= metal_min_dim) {
+        if (metal_sgemm(a + ao, b + bo, c + co, m, n, k, lda, ldb, ta, tb)) {
+            atomic_fetch_add(&metal_calls, 1);
+            return;
+        }
+        atomic_fetch_add(&metal_fallbacks, 1);
+    }
+#endif
     sgemm(RowMajor, ta ? Trans : NoTrans, tb ? Trans : NoTrans, m, n, k,
           1.0f, a + ao, lda, b + bo, ldb, 0.0f, c + co, n);
 }

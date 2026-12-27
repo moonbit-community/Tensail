@@ -153,3 +153,9 @@ extern "c" fn native_triangular(
   transpose : Bool,
   unit : Bool,
 ) -> Bool = "tensail_trsm"
+
+///|
+extern "c" fn metal_threshold() -> Int32 = "tensail_metal_threshold"
+
+///|
+extern "c" fn metal_count(fallback : Bool) -> Int64 = "tensail_metal_count"

@@ -37,6 +37,8 @@ pub fn linspace(Double, Double, Int32, dtype? : DType, requires_grad? : Bool) ->
 
 pub fn mask(ArrayView[Bool], ArrayView[Int32]) -> Mask raise TensorError
 
+pub fn metal_stats() -> MetalStats?
+
 pub fn ones(ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
 pub fn rand(ArrayView[Int32], low? : Double, high? : Double, rng? : @random.Rand, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
@@ -103,6 +105,13 @@ pub fn Mask::logical_or(Self, Self) -> Self raise TensorError
 pub fn Mask::shape(Self) -> Array[Int32]
 pub fn Mask::to_array(Self) -> Array[Bool]
 pub fn Mask::to_tensor(Self, dtype? : DType) -> Tensor
+
+#derive(Eq, @debug.Debug)
+pub struct MetalStats {
+  min_dim : Int32
+  completed : Int64
+  fallbacks : Int64
+}
 
 type Tensor
 pub fn Tensor::abs(Self) -> Self

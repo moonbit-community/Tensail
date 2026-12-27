@@ -128,3 +128,47 @@ test "matrix strides, offsets and packing agree with an independent dot product"
     }
   }
 }
+
+///|
+/// CI selects a backend explicitly so a silent fallback cannot masquerade
+/// as successful Accelerate, OpenBLAS or Metal coverage.
+#cfg(target="native")
+test "backend dispatch for batched products and adjoints" {
+  let before = @tensail.metal_stats()
+  let expected = @env.get_env_var("TENSAIL_TEST_BACKEND")
+  match expected {
+    Some("Accelerate") => assert_eq(@tensail.blas_backend, Accelerate)
+    Some("OpenBLAS") => assert_eq(@tensail.blas_backend, OpenBLAS)
+    Some("Portable") => {
+      assert_eq(@tensail.blas_backend, Portable)
+      assert_eq(before, None)
+    }
+    Some("Metal") => assert_true(before is Some({ min_dim: 1, .. }))
+    Some(name) => fail("unknown test backend \{name}")
+    None => ()
+  }
+  let x = padded_matrix(3, 7, F32).t().broadcast_to([2, 7, 3]).track()
+  let y = padded_matrix(5, 3, F32).t().track()
+  let result = x.matmul(y)
+  let gradients = result.sum().backward()
+  assert_close(result, x.cast(F64).matmul(y.cast(F64)).to_array())
+  assert_close(
+    gradients.get(y),
+    x.sum_axes([0, 1]).reshape([3, 1]).broadcast_to([3, 5]).to_array(),
+  )
+  assert_close(
+    gradients.get(x),
+    y.sum(axis=1).broadcast_to([2, 7, 3]).to_array(),
+  )
+  if before is Some(stats) && stats.min_dim == 1 {
+    guard @tensail.metal_stats() is Some(after) else {
+      fail("Metal was disabled")
+    }
+    let completed = after.completed - stats.completed
+    let fallbacks = after.fallbacks - stats.fallbacks
+    assert_eq(completed + fallbacks, 6L)
+    if expected == Some("Metal") {
+      assert_eq(fallbacks, 0L)
+    }
+  }
+}

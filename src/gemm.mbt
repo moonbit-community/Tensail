@@ -224,3 +224,32 @@ fn matrix_product(x : Tensor, y : Tensor) -> Tensor raise TensorError {
   }
   dense(out, shape)
 }
+
+///|
+/// Process-wide counts for the optional synchronous Metal Float32 GEMM.
+/// The threshold applies to each of M, N and K. Counts are per matrix.
+#derive(Debug, Eq)
+pub struct MetalStats {
+  min_dim : Int32
+  completed : Int64
+  fallbacks : Int64
+}
+
+///|
+/// None unless a compatible Metal library and device were enabled at startup.
+/// Failed GPU commands are retried on the CPU and counted as fallbacks.
+pub fn metal_stats() -> MetalStats? {
+  if blas_backend != Accelerate {
+    return None
+  }
+  let min_dim = metal_threshold()
+  if min_dim > 0 {
+    Some({
+      min_dim,
+      completed: metal_count(false),
+      fallbacks: metal_count(true),
+    })
+  } else {
+    None
+  }
+}
