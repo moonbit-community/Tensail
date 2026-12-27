@@ -72,6 +72,14 @@ test "regression and classification losses preserve finite tails" {
   let loss = @nn.cross_entropy(scores, @tensail.indices([1], [1]))
   assert_eq(loss.item(), 2000)
   assert_eq(loss.backward().get(scores).to_array(), [1, -1])
+  let masked = @tensail.tensor([0, -1.0 / 0.0], [1, 2], requires_grad=true)
+  let uniform = @nn.cross_entropy(
+    masked,
+    @tensail.indices([1], [1]),
+    label_smoothing=1.0,
+  )
+  assert_true(uniform.item().is_pos_inf())
+  assert_eq(uniform.backward().get(masked).to_array(), [0.5, -0.5])
 }
 
 ///|

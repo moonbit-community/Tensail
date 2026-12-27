@@ -105,6 +105,9 @@ pub fn cross_entropy(
   let hard = nll_loss(log_probs, targets, reduction=Unreduced)
   let loss = if label_smoothing == 0.0 {
     hard
+  } else if label_smoothing == 1.0 {
+    // A hard label with zero mass may have infinite loss. Avoid 0 * infinity.
+    log_probs.mean(axis=-1).neg()
   } else {
     hard
     .scale(1.0 - label_smoothing)
