@@ -165,8 +165,12 @@ test "asynchronous jobs and early drops keep distinct leases through completion"
   let graph = @tensail.Graph()
   let x = graph.input([256, 257])
   let y = x.scale(2).shift(1)
-  let z = y.square().sub(x)
-  let plan = graph.compile([z, y, y]).metal(fuse=false)
+  // The per-row mean cannot reuse a full-sized operand. Keep a real
+  // temporary live across dispatches even with last-use recycling.
+  let z = y.square().sub(x.mean(axis=-1, keepdim=true))
+  let p = graph.compile([z, y, y])
+  assert_eq(p.metal_summary(fuse=false).scratch_bytes, 256L * 4L)
+  let plan = p.metal(fuse=false)
   @tensail.trim_metal_cache()
   let baseline = @tensail.metal_metrics().unwrap()
   assert_eq(baseline.cached_bytes, 0L)
@@ -175,6 +179,9 @@ test "asynchronous jobs and early drops keep distinct leases through completion"
   for i in 0..<36 {
     let a = @tensail.full([256, 257], i.to_double())
     let job = plan.submit([a.to_metal()])
+    if i == 17 {
+      @tensail.trim_metal_cache()
+    }
     if i % 3 == 0 {
       jobs.push((i, job))
     }
@@ -202,9 +209,8 @@ test "asynchronous jobs and early drops keep distinct leases through completion"
   }
   let after = @tensail.metal_metrics().unwrap()
   assert_eq(after.failed, baseline.failed)
-  // Each replay only needs the two distinct outputs. The extra y aliases
-  // an existing output and each pointwise pair shares its destination.
-  assert_eq(after.reuses - before.reuses, 8L * 2L)
+  // Two distinct outputs and a small mean buffer. The duplicate y aliases.
+  assert_eq(after.reuses - before.reuses, 8L * 3L)
   assert_eq(after.allocations, before.allocations)
   assert_true(after.cached_bytes > 0L)
   @tensail.trim_metal_cache()

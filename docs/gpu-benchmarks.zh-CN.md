@@ -90,6 +90,10 @@
 
 行偏置的外层维度全部以零步长重复时，可直接复用行起点。同形加法最后三次分别为 5.46、5.92、7.21 µs，中位数比旧版高约 5%。不能由此推断所有逐元素调用都会变快。以上主表固定在 bcc205f，后续广播寻址改动只影响主机路径。
 
+## 旧接口的同步矩阵乘法
+
+用同一个[即时矩阵乘法基准](../src/accelerator_bench_test.mbt)交替加载 ae4297a 和 441d126 的插件，各启动三个进程。在 4096×4096 的 F32 输入、右矩阵转置、默认阈值下，旧插件的均值为 69.81、65.89、66.70 ms，新插件为 66.08、68.03、68.81 ms。所有调用均在 Metal 完成，旧插件共 57 次，新插件共 69 次，次数差异来自计时器校准。两组区间重叠，中位数由 66.70 变为 68.03 ms。不能把常驻图的收益推广到每次都传输输入并等待结果的单次 GEMM。
+
 ## 复现
 
 从仓库根目录按[后端指南](backends.md)生成插件。用下面的命令各自启动新进程。图基准重复五次，CPU 单算子各运行三次。不要为计时设置 `TENSAIL_METAL_MIN_DIM=1`，否则部分 CPU 对照会走同步 Metal GEMM。
@@ -98,6 +102,8 @@
 moon version --all
 TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
   moon bench src/metal_bench_test.mbt --target native --release --deny-warn -j 1
+TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
+  moon bench src/accelerator_bench_test.mbt --target native --release --deny-warn -j 1
 moon bench --target native --release --deny-warn -j 1 -p ZSeanYves/tensail -f kernels_bench_test.mbt -i 5
 moon bench --target native --release --deny-warn -j 1 -p ZSeanYves/tensail -f kernels_bench_test.mbt -i 1
 ```

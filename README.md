@@ -21,11 +21,11 @@ fn main {
   let p = g.compile([x.add(bias).scale(0.5).relu()])
   let a = @tensail.arange(6).reshape([2, 3])
   let b = @tensail.tensor([-1, 1, 2], [3])
-  println(p.run([a, b])[0].to_array())
+  println(p.run([a, b])[0].at([1, 2])) // 3.5
   if @tensail.metal_metrics() is Some(_) {
     let program = p.metal()
     let result = program.run([a.to_metal(), b.to_metal()])
-    println(result[0].download().to_array())
+    println(result[0].download().at([1, 2])) // 3.5
   }
 }
 ```
