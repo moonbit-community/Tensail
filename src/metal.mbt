@@ -214,6 +214,26 @@ pub fn Plan::metal(
   let driver = require_metal()
   let schedule = self.schedule(fuse)
   let kernels = []
+  fn append_shader(
+    shader : Shader,
+    slots : Array[Int32],
+  ) -> Unit raise TensorError {
+    let error = FixedArray::make(2048, b'\x00')
+    let op = (driver.compute)(
+      @utf8.encode(shader.source),
+      FixedArray::from_array(slots),
+      shader.groups,
+      shader.threads,
+      error,
+    )
+    guard (driver.valid)(op) else {
+      raise device_failure(
+        "Metal kernel compilation failed at step \{kernels.length()}",
+        error,
+      )
+    }
+    kernels.push(op)
+  }
   for step in schedule.steps {
     let node = self.nodes[step.result]
     let size = product(node.shape)
@@ -249,22 +269,14 @@ pub fn Plan::metal(
         step.batch_shader(self, dims, size)
       }
     }
-    slots.push(dest)
-    let error = FixedArray::make(2048, b'\x00')
-    let op = (driver.compute)(
-      @utf8.encode(shader.source),
-      FixedArray::from_array(slots),
-      shader.groups,
-      shader.threads,
-      error,
-    )
-    guard (driver.valid)(op) else {
-      raise device_failure(
-        "Metal kernel compilation failed at step \{kernels.length()}",
-        error,
-      )
+    if step.partitions > 1 {
+      slots.push(schedule.partial_slot)
+      append_shader(shader, slots)
+      append_shader(step.merge_shader(self, size), [schedule.partial_slot, dest])
+    } else {
+      slots.push(dest)
+      append_shader(shader, slots)
     }
-    kernels.push(op)
   }
   {
     plan: self,

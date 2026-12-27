@@ -10,6 +10,7 @@ fn metal_collective(threads : Int32, maximum : Bool) -> String {
   }
   let source =
     $|inline float block_\{name}(float x, uint tid, uint lanes, threadgroup float *partial) {
+    $|    if (lanes >= \{threads}u) return simd_\{name}(x);
     $|    uint lane = tid % lanes;
     $|    float reduced = simd_\{name}(x);
     $|    if (lane == 0) partial[tid / lanes] = reduced;
@@ -67,12 +68,18 @@ fn Step::sum_shader(
   if width == 0 {
     return self.fill_shader(rows, if mean { "NAN" } else { "0.0f" })
   }
-  let answer = if mean { "total / float(\{width}u)" } else { "total" }
-  self.row_shader(plan, rows, width, (params, threads) => {
+  let parts = self.partitions
+  let answer = if mean && parts == 1 {
+    "total / float(\{width}u)"
+  } else {
+    "total"
+  }
+  self.row_shader(plan, rows * parts, width, (params, threads) => {
     let source =
-      $|uint base = (row / \{stride}u) * \{width}u * \{stride}u + row % \{stride}u;
+      $|uint output_id = row / \{parts}u;
+      $|uint base = (output_id / \{stride}u) * \{width}u * \{stride}u + output_id % \{stride}u;
       $|float value = 0.0f;
-      $|for (uint j = tid; j < \{width}u; j += \{threads}u)
+      $|for (uint j = tid + (row % \{parts}u) * \{threads}u; j < \{width}u; j += \{threads * parts}u)
       $|    value += load_at(base + j * \{stride}u, \{params});
       $|float total = block_sum(value, tid, lanes, partial);
       $|if (tid == 0) out[row] = \{answer};
@@ -81,8 +88,8 @@ fn Step::sum_shader(
 }
 
 ///|
-/// Store a bounded number of logits per thread. Wider rows are re-read
-/// instead of reserving unbounded thread-local memory.
+/// Store a bounded number of logits per thread. Wider rows spill to
+/// the output. Compute each exponential only once.
 fn Step::softmax_shader(
   self : Step,
   plan : Plan,
@@ -93,19 +100,17 @@ fn Step::softmax_shader(
   let width = if shape.is_empty() { 1 } else { shape[shape.length() - 1] }
   self.row_shader(plan, size / width, width, (params, threads) => {
     let chunks = (width - 1) / threads + 1
-    let (storage, save, read) = if chunks <= 16 {
-      (
-        "float values[\{chunks}];",
-        "values[j / \{threads}u] = v;",
-        "values[j / \{threads}u]",
-      )
+    let (storage, value) = if chunks <= 16 {
+      ("float values[\{chunks}];", "values[j / \{threads}u]")
     } else {
-      ("", "", "load_at(base + j, \{params})")
+      // Each thread reads back exactly the values it wrote. Reuse the
+      // unpublished output for long rows without recomputing a fused map.
+      ("", "out[base + j]")
     }
-    let (normalizer, answer) = if log {
-      ("log(total)", "shifted - normalizer")
+    let (save, normalizer, answer) = if log {
+      ("shifted", "log(total)", "\{value} - normalizer")
     } else {
-      ("1.0f / total", "exp(shifted) * normalizer")
+      ("weight", "1.0f / total", "\{value} * normalizer")
     }
     let source =
       $|uint base = row * \{width}u;
@@ -113,20 +118,50 @@ fn Step::softmax_shader(
       $|float peak = -INFINITY;
       $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
       $|    float v = load_at(base + j, \{params});
-      $|    \{save}
+      $|    \{value} = v;
       $|    peak = max(peak, v);
       $|}
       $|peak = block_max(peak, tid, lanes, partial);
       $|float anchor = isinf(peak) ? 0.0f : peak;
       $|float acc = 0.0f;
-      $|for (uint j = tid; j < \{width}u; j += \{threads}u)
-      $|    acc += exp(\{read} - anchor);
+      $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
+      $|    float shifted = \{value} - anchor;
+      $|    float weight = exp(shifted);
+      $|    \{value} = \{save};
+      $|    acc += weight;
+      $|}
       $|float total = block_sum(acc, tid, lanes, partial);
       $|float normalizer = \{normalizer};
       $|for (uint j = tid; j < \{width}u; j += \{threads}u) {
-      $|    float shifted = \{read} - anchor;
       $|    out[base + j] = \{answer};
       $|}
     source
   })
+}
+
+///|
+/// Consecutive wide reductions share one bounded workspace. The final
+/// division uses the original length even when partitions are uneven.
+fn Step::merge_shader(self : Step, plan : Plan, rows : Int32) -> Shader {
+  let node = plan.nodes[self.result]
+  let width = product(plan.nodes[node.args[0]].shape) / rows
+  let answer = if node.op is Sum(mean=true, ..) {
+    "total / float(\{width}u)"
+  } else {
+    "total"
+  }
+  let count = self.partitions
+  let threads = if count <= 64 { 32 } else { 256 }
+  let source =
+    $|\{METAL_PRELUDE}
+    $|\{metal_collective(threads, false)}
+    $|kernel void tensail(\{metal_arguments(1)}, uint row [[threadgroup_position_in_grid]],
+    $|    uint tid [[thread_index_in_threadgroup]], uint lanes [[threads_per_simdgroup]]) {
+    $|    threadgroup float partial[\{threads}];
+    $|    float x = 0.0f;
+    $|    for (uint i = tid; i < \{count}u; i += \{threads}u) x += a0[row * \{count}u + i];
+    $|    float total = block_sum(x, tid, lanes, partial);
+    $|    if (tid == 0) out[row] = \{answer};
+    $|}
+  { source, groups: rows, threads, }
 }

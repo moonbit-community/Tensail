@@ -24,6 +24,7 @@ priv struct Step {
   result : Int32
   body : Array[Int32]
   args : Array[Int32]
+  partitions : Int32
 }
 
 ///|
@@ -42,7 +43,7 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
     }
     let node = self.nodes[i]
     if node.op is Matmul(_) {
-      steps.push({ result: i, body: [i], args: node.args, })
+      steps.push({ result: i, body: [i], args: node.args, partitions: 1, })
       continue
     }
     let domain = match node.op {
@@ -80,7 +81,16 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
         args.push(id)
       }
     }
-    steps.push({ result: i, body: body.rev(), args, })
+    let rows = product(node.shape)
+    let partitions = if node.op is Sum(_) && rows > 0 && rows < 1024 {
+      // Long, narrow reductions otherwise leave most compute units idle.
+      // A second pass reads at most 1024 partial sums across all rows.
+      let width = product(domain) / rows
+      (width / 2048).min(1024 / rows).max(1)
+    } else {
+      1
+    }
+    steps.push({ result: i, body: body.rev(), args, partitions, })
   }
   steps.rev()
 }
@@ -90,6 +100,7 @@ priv struct Schedule {
   steps : Array[Step]
   slots : Array[Int32]
   capacities : Array[Int32]
+  partial_slot : Int32
   summary : MetalSummary
 }
 
@@ -140,8 +151,19 @@ fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
   let mut output_count = 0
   let mut output_size = 0L
   let mut intermediate_size = 0L
+  let mut partials = 0
+  let mut dispatches = 0
   for step in steps {
     let size = product(self.nodes[step.result].shape)
+    if size != 0 {
+      dispatches += 1
+    }
+    if step.partitions > 1 {
+      let n = step.partitions * size
+      dispatches += 1
+      partials = partials.max(n)
+      intermediate_size += n.to_int64()
+    }
     let slot = if returned[step.result] {
       // A small escaping output should never pin an oversized scratch slot.
       capacities.push(size)
@@ -161,6 +183,10 @@ fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
       }
     }
   }
+  let partial_slot = self.input_count + capacities.length()
+  if partials > 0 {
+    capacities.push(partials)
+  }
   let mut total = 0L
   for size in capacities {
     total += size.to_int64()
@@ -169,9 +195,10 @@ fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
     steps,
     slots,
     capacities,
+    partial_slot,
     summary: {
       operations: self.nodes.length() - self.input_count,
-      steps: steps.length(),
+      steps: dispatches,
       scratch_slots: capacities.length() - output_count,
       scratch_bytes: (total - output_size) * 4L,
       intermediate_bytes: intermediate_size * 4L,

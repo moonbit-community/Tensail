@@ -82,3 +82,13 @@ test "two affine layers, GELU and a residual" (b : @bench.T) {
     measure_graph(b, name, try! g.compile([y]), [x, w, bias])
   }
 }
+
+///|
+#cfg(target="native")
+test "global mean square" (b : @bench.T) {
+  let x = bench_input(1024, 4096)
+  b.bench(name="mean square eager", () => b.keep(try! x.square().mean()))
+  let g = @tensail.Graph()
+  let loss = try! g.input(x.shape()).square().mean()
+  measure_graph(b, "mean square", try! g.compile([loss]), [x])
+}

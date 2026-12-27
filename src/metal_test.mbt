@@ -224,3 +224,25 @@ test "Metal rejects incompatible bindings before submitting any work" {
   assert_eq(after.submissions, before.submissions)
   assert_eq(after.allocations, before.allocations)
 }
+
+///|
+test "long reductions share a bounded workspace and divide by the true width" {
+  let graph = @tensail.Graph()
+  let x = graph.input([2, 10003, 3])
+  let col = x.scale(0.5).sum(axis=1, keepdim=true)
+  let loss = x.square().mean()
+  let totals = graph.compile([col, loss])
+  let stats = totals.metal_summary()
+  assert_eq(stats.steps, 4)
+  assert_eq(stats.scratch_slots, 1)
+  assert_true(stats.scratch_bytes <= 4096L)
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let a = @tensail.generate(x.shape(), i => (i % 37 - 18).to_double() * 0.125)
+  compare_metal(totals, [a])
+  let b = @tensail.Graph()
+  let v = b.input([1024, 4096])
+  let p = b.compile([v.scale(1.5).square().mean()])
+  assert_eq(p.metal_summary().scratch_bytes, 4096L)
+  let z = @tensail.full(v.shape(), 2.0).to_metal()
+  assert_eq(p.metal().run([z])[0].download().item(), 9)
+}
