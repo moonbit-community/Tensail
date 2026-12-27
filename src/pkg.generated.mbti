@@ -11,6 +11,8 @@ pub fn arange(Int32, start? : Int32, step? : Int32, dtype? : DType, requires_gra
 
 pub let blas_backend : BlasBackend
 
+pub fn cat(ArrayView[Tensor], axis? : Int32) -> Tensor raise TensorError
+
 pub fn eye(Int32, cols? : Int32, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
 pub fn from_floats(ArrayView[Float], ArrayView[Int32], requires_grad? : Bool) -> Tensor raise TensorError
@@ -21,7 +23,11 @@ pub fn generate(ArrayView[Int32], (Int32) -> Double, dtype? : DType, requires_gr
 
 pub fn generator(UInt64) -> @random.Rand
 
+pub fn indices(ArrayView[Int32], ArrayView[Int32]) -> Indices raise TensorError
+
 pub fn linspace(Double, Double, Int32, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
+
+pub fn mask(ArrayView[Bool], ArrayView[Int32]) -> Mask raise TensorError
 
 pub fn ones(ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
@@ -30,6 +36,8 @@ pub fn rand(ArrayView[Int32], low? : Double, high? : Double, rng? : @random.Rand
 pub fn randn(ArrayView[Int32], mean? : Double, std? : Double, rng? : @random.Rand, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
 pub fn scalar(Double, dtype? : DType, requires_grad? : Bool) -> Tensor
+
+pub fn stack(ArrayView[Tensor], axis? : Int32) -> Tensor raise TensorError
 
 pub fn tensor(ArrayView[Double], ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
@@ -65,9 +73,33 @@ pub fn Gradients::add(Self, Self) -> Self raise TensorError
 pub fn Gradients::find(Self, Tensor) -> Tensor?
 pub fn Gradients::get(Self, Tensor) -> Tensor raise TensorError
 
+type Indices
+pub fn Indices::at(Self, ArrayView[Int32]) -> Int32 raise TensorError
+pub fn Indices::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Indices::numel(Self) -> Int32
+pub fn Indices::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Indices::shape(Self) -> Array[Int32]
+pub fn Indices::to_array(Self) -> Array[Int32]
+
+type Mask
+pub fn Mask::all(Self) -> Bool
+pub fn Mask::any(Self) -> Bool
+pub fn Mask::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn Mask::choose(Self, Tensor, Tensor) -> Tensor raise TensorError
+pub fn Mask::count(Self) -> Int32
+pub fn Mask::invert(Self) -> Self
+pub fn Mask::logical_and(Self, Self) -> Self raise TensorError
+pub fn Mask::logical_or(Self, Self) -> Self raise TensorError
+pub fn Mask::shape(Self) -> Array[Int32]
+pub fn Mask::to_array(Self) -> Array[Bool]
+pub fn Mask::to_tensor(Self, dtype? : DType) -> Tensor
+
 type Tensor
 pub fn Tensor::abs(Self) -> Self
 pub fn Tensor::add(Self, Self) -> Self raise TensorError
+pub fn Tensor::all_finite(Self) -> Bool
+pub fn Tensor::argmax(Self, axis? : Int32, keepdim? : Bool) -> Indices raise TensorError
+pub fn Tensor::argmin(Self, axis? : Int32, keepdim? : Bool) -> Indices raise TensorError
 pub fn Tensor::at(Self, ArrayView[Int32]) -> Double raise TensorError
 pub fn Tensor::backward(Self, seed? : Self, retain_intermediates? : Bool) -> Gradients raise TensorError
 pub fn Tensor::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
@@ -78,25 +110,46 @@ pub fn Tensor::cos(Self) -> Self
 pub fn Tensor::detach(Self) -> Self
 pub fn Tensor::div(Self, Self) -> Self raise TensorError
 pub fn Tensor::dtype(Self) -> DType
+pub fn Tensor::embedding(Self, Indices) -> Self raise TensorError
+pub fn Tensor::eq(Self, Self) -> Mask raise TensorError
 pub fn Tensor::exp(Self) -> Self
 pub fn Tensor::expm1(Self) -> Self
 pub fn Tensor::flatten(Self, start? : Int32, end? : Int32) -> Self raise TensorError
 pub fn Tensor::flip(Self, Int32) -> Self raise TensorError
+pub fn Tensor::gather(Self, Int32, Indices) -> Self raise TensorError
+pub fn Tensor::ge(Self, Self) -> Mask raise TensorError
 pub fn Tensor::gelu(Self) -> Self
+pub fn Tensor::gt(Self, Self) -> Mask raise TensorError
+pub fn Tensor::index_select(Self, Int32, ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::is_contiguous(Self) -> Bool
+pub fn Tensor::is_finite(Self) -> Mask
 pub fn Tensor::item(Self) -> Double raise TensorError
+pub fn Tensor::l2_norm(Self) -> Self
+pub fn Tensor::le(Self, Self) -> Mask raise TensorError
 pub fn Tensor::leaky_relu(Self, slope? : Double) -> Self
 pub fn Tensor::linear(Self, Self, bias? : Self) -> Self raise TensorError
 pub fn Tensor::log(Self) -> Self
 pub fn Tensor::log1p(Self) -> Self
 pub fn Tensor::log_sigmoid(Self) -> Self
+pub fn Tensor::log_softmax(Self, axis? : Int32) -> Self raise TensorError
+pub fn Tensor::logsumexp(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
+pub fn Tensor::lt(Self, Self) -> Mask raise TensorError
 pub fn Tensor::map_with_grad(Self, (Double) -> Double, derivative~ : (Double) -> Double) -> Self
+pub fn Tensor::masked_fill(Self, Mask, Double) -> Self raise TensorError
 pub fn Tensor::matmul(Self, Self) -> Self raise TensorError
+pub fn Tensor::max(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
+pub fn Tensor::max_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
+pub fn Tensor::maximum(Self, Self) -> Self raise TensorError
 pub fn Tensor::mean(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::mean_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
+pub fn Tensor::min(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
+pub fn Tensor::min_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
+pub fn Tensor::minimum(Self, Self) -> Self raise TensorError
 pub fn Tensor::mul(Self, Self) -> Self raise TensorError
 pub fn Tensor::narrow(Self, Int32, Int32, Int32) -> Self raise TensorError
+pub fn Tensor::ne(Self, Self) -> Mask raise TensorError
 pub fn Tensor::neg(Self) -> Self
+pub fn Tensor::norm_value(Self) -> Double
 pub fn Tensor::numel(Self) -> Int32
 pub fn Tensor::permute(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::pow(Self, Double) -> Self
@@ -107,6 +160,7 @@ pub fn Tensor::requires_grad(Self) -> Bool
 pub fn Tensor::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::rsqrt(Self) -> Self
 pub fn Tensor::scale(Self, Double) -> Self
+pub fn Tensor::scatter_add(Self, Int32, Indices, Self) -> Self raise TensorError
 pub fn Tensor::select(Self, Int32, Int32) -> Self raise TensorError
 pub fn Tensor::shape(Self) -> Array[Int32]
 pub fn Tensor::shares_storage(Self, Self) -> Bool
@@ -116,10 +170,13 @@ pub fn Tensor::silu(Self) -> Self
 pub fn Tensor::sin(Self) -> Self
 pub fn Tensor::size(Self, Int32) -> Int32 raise TensorError
 pub fn Tensor::slice(Self, Int32, Int32, Int32, step? : Int32) -> Self raise TensorError
+pub fn Tensor::softmax(Self, axis? : Int32) -> Self raise TensorError
 pub fn Tensor::softplus(Self) -> Self
+pub fn Tensor::split(Self, ArrayView[Int32], axis? : Int32) -> Array[Self] raise TensorError
 pub fn Tensor::sqrt(Self) -> Self
 pub fn Tensor::square(Self) -> Self
 pub fn Tensor::squeeze(Self, axis? : Int32) -> Self raise TensorError
+pub fn Tensor::std(Self, axis? : Int32, correction? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::strides(Self) -> Array[Int32]
 pub fn Tensor::sub(Self, Self) -> Self raise TensorError
 pub fn Tensor::sum(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
@@ -130,7 +187,9 @@ pub fn Tensor::to_array(Self) -> Array[Double]
 pub fn Tensor::to_floats(Self) -> Array[Float]
 pub fn Tensor::track(Self) -> Self
 pub fn Tensor::transpose(Self, Int32, Int32) -> Self raise TensorError
+pub fn Tensor::unbind(Self, axis? : Int32) -> Array[Self] raise TensorError
 pub fn Tensor::unsqueeze(Self, Int32) -> Self raise TensorError
+pub fn Tensor::variance(Self, axis? : Int32, correction? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::view(Self, ArrayView[Int32]) -> Self raise TensorError
 
 // Type aliases
