@@ -301,3 +301,70 @@ test "scalar seeds and broadcast fills need no intermediate Metal buffers" {
     compare_metal(p, [@tensail.arange(51).reshape([3, 17])])
   }
 }
+
+///|
+test "short attention keeps scores on chip unless a caller needs them" {
+  for
+    (queries, keys, dim) in [
+      (1, 31, 32),
+      (3, 257, 64),
+      (8, 513, 128),
+      (1, 2048, 64),
+    ] {
+    let g = @tensail.Graph()
+    let q = g.input([2, 1, queries, dim])
+    let k = g.input([2, 1, keys, dim])
+    let v = g.input([2, 1, keys, dim])
+    let score = q.matmul(k, transpose_b=true).scale(0.125)
+    let prob = score.softmax()
+    let y = prob.matmul(v)
+    let p = g.compile([y])
+    assert_eq(p.metal_summary().steps, 1)
+    assert_eq(p.metal_summary().scratch_bytes, 0L)
+    assert_eq(p.metal_summary(fuse=false).steps, 4)
+    let visible = g.compile([y, prob, score])
+    assert_eq(visible.metal_summary().steps, 4)
+    if @tensail.metal_metrics() is Some(_) {
+      let args = [
+        @tensail.generate(q.shape(), i => (i % 19 - 9).to_double() / 16),
+        @tensail.generate(k.shape(), i => (i % 13 - 4).to_double() / 8),
+        @tensail.generate(v.shape(), i => (i % 31 - 15).to_double() / 16),
+      ]
+      compare_metal(p, args)
+      compare_metal(visible, args)
+    }
+  }
+}
+
+///|
+test "attention selects ordinary products for broadcast, long or reused scores" {
+  for
+    (qshape, kshape) in [
+      ([2, 1, 64], [31, 64]),
+      ([9, 64], [31, 64]),
+      ([1, 64], [2049, 64]),
+      ([64], [32, 64]),
+      ([1, 48], [63, 48]),
+    ] {
+    let g = @tensail.Graph()
+    let q = g.input(qshape)
+    let k = g.input(kshape)
+    let y = q.matmul(k, transpose_b=true).scale(0.125).softmax().matmul(k)
+    let plan = g.compile([y])
+    assert_eq(plan.metal_summary().steps, 3)
+    if @tensail.metal_metrics() is Some(_) {
+      compare_metal(plan, [@tensail.ones(qshape), @tensail.ones(kshape)])
+    }
+  }
+  let g = @tensail.Graph()
+  let x = g.input([3, 64])
+  let z = x.matmul(x, transpose_b=true).scale(0.125).softmax().matmul(x)
+  let p = g.compile([z])
+  assert_eq(p.metal_summary().steps, 1)
+  if @tensail.metal_metrics() is Some(_) {
+    compare_metal(p, [
+      @tensail.generate(x.shape(), i => 50 + (i % 5).to_double()),
+    ])
+  }
+  check_graph_gradients(g, [x], z)
+}

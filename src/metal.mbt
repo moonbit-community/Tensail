@@ -259,6 +259,10 @@ pub fn Plan::metal(
       Normalize(suffix~, eps~, center~) =>
         step.norm_shader(self, size, product(suffix), eps, center)
       Matmul(dims) => {
+        if step.root != step.result {
+          append_shader(step.attention_shader(self, dims), slots + [dest])
+          continue
+        }
         if step.mps_shape(self, dims) is Some((rows, count)) {
           let op = (driver.matmul)(
             slots[0],

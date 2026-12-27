@@ -54,6 +54,15 @@ fn Plan::groups(self : Plan, fuse : Bool) -> Array[Step] {
     if node.op is Reshape {
       continue
     }
+    if fuse &&
+      node.op is Matmul(dims) &&
+      self.attention_step(i, dims) is Some(step) {
+      for op_id in step.body {
+        absorbed[op_id] = true
+      }
+      steps.push(step)
+      continue
+    }
     if node.op is Matmul(_) || node.op is NormGrad(_) {
       steps.push({
         result: i,

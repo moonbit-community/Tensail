@@ -174,3 +174,32 @@ test "sum columns for a bias gradient" (b : @bench.T) {
     }
   }
 }
+
+///|
+#cfg(target="native")
+test "scaled dot product attention with short and long query blocks" (
+  b : @bench.T,
+) {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  for (batch, queries, keys) in [(8, 1, 2048), (8, 8, 1024), (4, 512, 512)] {
+    let g = @tensail.Graph()
+    let q = try! g.input([batch, queries, 64])
+    let k = try! g.input([batch, keys, 64])
+    let v = try! g.input([batch, keys, 64])
+    let score = try! q.matmul(k, transpose_b=true).scale(0.125)
+    let p = try! g.compile([score.softmax().matmul(v)])
+    let args = p
+      .input_shapes()
+      .map(s => {
+        try! @tensail.generate(s, i => (i % 29 - 14).to_double() * 0.0625).to_metal()
+      })
+    for fuse in [false, true] {
+      let m = try! p.metal(fuse~)
+      let t = p.metal_summary(fuse~)
+      let name = "sdpa \{batch}x\{queries}x\{keys} fuse=\{fuse}"
+      println("\{name} steps \{t.steps} scratch \{t.scratch_bytes}")
+      b.keep(try! m.run(args))
+      b.bench(name~, () => b.keep(try! m.run(args)))
+    }
+  }
+}
