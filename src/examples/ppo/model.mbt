@@ -1,0 +1,76 @@
+///|
+using @ts {type Tensor, type TensorError}
+
+///|
+/// Policy and baseline share both hidden layers. Gradients from the two heads
+/// must meet at the same graph node before the encoder is differentiated.
+priv struct Agent {
+  encoder : @nn.Sequential
+  policy : @nn.Linear
+  value : @nn.Linear
+  optimizer : @optim.Optimizer
+}
+
+///|
+fn agent(
+  inputs : Int32,
+  width : Int32,
+  actions : Int32,
+  rng : @random.Rand,
+) -> Agent raise TensorError {
+  let encoder = @nn.Sequential([
+    @nn.Linear(inputs, width, rng~),
+    @nn.Tanh,
+    @nn.Linear(width, width, rng~),
+    @nn.Tanh,
+  ])
+  let policy = @nn.Linear(width, actions, rng~)
+  let value = @nn.Linear(width, 1, rng~)
+  let params = encoder.parameters() + policy.parameters() + value.parameters()
+  let optimizer = @optim.adam(params, lr=0.001, eps=1.0e-5)
+  { encoder, policy, value, optimizer, }
+}
+
+///|
+fn Agent::forward(
+  self : Agent,
+  x : Tensor,
+  mode : @nn.Mode,
+) -> (Tensor, Tensor) raise TensorError {
+  let hidden = self.encoder.forward(x, mode)
+  (
+    self.policy.forward(hidden, mode).log_softmax(),
+    self.value.forward(hidden, mode),
+  )
+}
+
+///|
+priv struct Batch {
+  observations : Tensor
+  actions : @ts.Indices
+  old_logp : Tensor
+  advantages : Tensor
+  returns : Tensor
+}
+
+///|
+fn Agent::loss(self : Agent, batch : Batch) -> Tensor raise TensorError {
+  let (logp, values) = self.forward(batch.observations, Train)
+  let chosen = logp.gather(1, batch.actions)
+  let ratio = chosen.sub(batch.old_logp).exp()
+  let plain = ratio.mul(batch.advantages)
+  let clipped = ratio.clamp(0.8, 1.2).mul(batch.advantages)
+  let policy = plain.minimum(clipped).mean().neg()
+  let value = @nn.mse_loss(values, batch.returns).scale(0.5)
+  let entropy = logp.exp().mul(logp).sum(axis=1).mean().neg()
+  policy.add(value).sub(entropy.scale(0.01))
+}
+
+///|
+fn Agent::update(
+  self : Agent,
+  batch : Batch,
+) -> @optim.StepStats raise TensorError {
+  let gradients = self.loss(batch).backward()
+  self.optimizer.step(gradients, max_norm=0.5)
+}

@@ -1,0 +1,13 @@
+import {
+  "ZSeanYves/tensail" @ts,
+  "ZSeanYves/tensail/nn",
+  "ZSeanYves/tensail/optim",
+  "moonbitlang/core/math",
+  "moonbitlang/core/random",
+}
+
+import {
+  "moonbitlang/core/bench",
+} for "wbtest"
+
+pkgtype(kind: "executable")
