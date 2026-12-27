@@ -12,19 +12,29 @@ priv struct Agent {
 }
 
 ///|
-fn agent(
+fn actor_layers(
   inputs : Int32,
   width : Int32,
   actions : Int32,
   rng : @random.Rand,
-) -> Agent raise TensorError {
+) -> (@nn.Sequential, @nn.Linear) raise TensorError {
   let encoder = @nn.Sequential([
     @nn.Linear(inputs, width, rng~),
     @nn.Tanh,
     @nn.Linear(width, width, rng~),
     @nn.Tanh,
   ])
-  let policy = @nn.Linear(width, actions, rng~)
+  (encoder, @nn.Linear(width, actions, rng~))
+}
+
+///|
+fn agent(
+  inputs : Int32,
+  width : Int32,
+  actions : Int32,
+  rng : @random.Rand,
+) -> Agent raise TensorError {
+  let (encoder, policy) = actor_layers(inputs, width, actions, rng)
   let value = @nn.Linear(width, 1, rng~)
   let params = encoder.parameters() + policy.parameters() + value.parameters()
   let optimizer = @optim.adam(params, lr=0.001, eps=1.0e-5)

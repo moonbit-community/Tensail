@@ -122,6 +122,38 @@ test "a rollout bootstraps time limits, resets failures and supplies an optimize
   let stats = net.update(batch)
   assert_eq(stats.step, 1)
   assert_true(stats.grad_norm > 0 && stats.grad_norm.is_finite())
-  let score = net.evaluate(2)
+  let score = evaluate(@nn.Sequential([net.encoder, net.policy]), 2)
   assert_true(score >= 1 && score <= 500)
+}
+
+///|
+#cfg(target="native")
+test "a trained actor round-trips without critic state and rejects incompatible files" {
+  let net = agent(4, WIDTH, 2, @ts.generator(9UL))
+  let batch = training_batch(8, 4, 2, net)
+  let actor = @nn.Sequential([net.encoder, net.policy])
+  ignore(net.update(batch))
+  let bytes = encode_actor(actor)
+  let restored = decode_actor(bytes)
+  let reference = actor.forward(batch.observations, Eval)
+  let logits = restored.forward(batch.observations, Eval)
+  assert_eq(logits.to_array(), reference.to_array())
+  assert_false(logits.requires_grad())
+  let weights = @safetensors.decode(bytes).tensors
+  assert_eq(weights.length(), 6)
+  fn rejection() -> Error raise {
+    let invalid = @safetensors.encode(weights)
+    ignore(decode_actor(invalid)) catch {
+      error => return error
+    }
+    fail("incompatible actor was accepted")
+  }
+  weights.remove("4.bias")
+  assert_true(rejection() is @ts.InvalidArgument(_))
+  weights["4.bias"] = @ts.zeros([3])
+  assert_true(rejection() is @ts.ShapeError(_))
+  weights["4.bias"] = @ts.ones([2], dtype=F64)
+  assert_true(rejection() is @ts.DTypeError(_))
+  weights["4.bias"] = @ts.zeros([2]).log()
+  assert_true(rejection() is @ts.InvalidArgument(_))
 }

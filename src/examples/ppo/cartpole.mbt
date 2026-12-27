@@ -58,8 +58,8 @@ fn State::failed(self : State) -> Bool {
 }
 
 ///|
-fn Agent::evaluate(
-  self : Agent,
+fn evaluate(
+  actor : @nn.Sequential,
   episodes : Int32,
   seed~ : UInt64 = 2026UL,
 ) -> Double raise TensorError {
@@ -68,8 +68,8 @@ fn Agent::evaluate(
   for _ in 0..<episodes {
     let mut state = reset(rng)
     while !state.failed() && state.elapsed < HORIZON {
-      let (policy, _) = self.forward(@ts.tensor(state.observe(), [1, 4]), Eval)
-      state = state.advance(policy.mode().at([0]))
+      let logits = actor.forward(@ts.tensor(state.observe(), [1, 4]), Eval)
+      state = state.advance(logits.argmax(axis=-1).at([0]))
     }
     total += state.elapsed
   }

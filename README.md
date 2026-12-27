@@ -33,6 +33,12 @@ mkdir -p _build/actors
 moon run src/examples/ppo --target native --release -- --export-dir "$PWD/_build/actors"
 ```
 
+Evaluate a saved policy in MoonBit without retraining it.
+
+```sh
+moon run src/examples/ppo --target native --release -- --eval "$PWD/_build/actors/actor-7.safetensors"
+```
+
 Existing weight files are never overwritten. See the
 [evaluation protocol](docs/benchmarks.zh-CN.md#cartpole-ppo) for shape,
 key names, seeds and independent Gymnasium checks.

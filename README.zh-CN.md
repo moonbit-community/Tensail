@@ -27,6 +27,12 @@ mkdir -p _build/actors
 moon run src/examples/ppo --target native --release -- --export-dir "$PWD/_build/actors"
 ```
 
+只评估已保存的策略时，用下面的命令直接运行 100 局，无需重新训练。
+
+```sh
+moon run src/examples/ppo --target native --release -- --eval "$PWD/_build/actors/actor-7.safetensors"
+```
+
 [评估说明](docs/benchmarks.zh-CN.md#cartpole-ppo)列出了模型结构、权重键名、种子和 Gymnasium 验证方法。
 
 ## 在项目中使用

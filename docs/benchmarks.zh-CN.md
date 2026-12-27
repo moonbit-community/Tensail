@@ -111,9 +111,10 @@ TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" moon bench --target native --
 moon run src/examples/xor --target native --release
 mkdir -p _build/actors
 moon run src/examples/ppo --target native --release -- --export-dir "$PWD/_build/actors"
+moon run src/examples/ppo --target native --release -- --eval "$PWD/_build/actors/actor-7.safetensors"
 ```
 
-请为每次导出使用新目录。示例使用 create-new 语义。重复执行遇到同名文件会报错，避免覆盖旧模型。只运行训练时可去掉 `-- --export-dir ...`。
+请为每次导出使用新目录。示例使用 create-new 语义。重复执行遇到同名文件会报错，避免覆盖旧模型。只运行训练时可去掉 `-- --export-dir ...`。使用 `--eval` 会单独加载推理网络并评估 100 局。加载器检查六个键、精度、形状和数值有限性，支持 PyTorch 按相同键名保存的权重。
 
 **训练。** [MoonBit 示例](../src/examples/ppo/main.mbt)按 CartPole-v1 物理参数使用显式 Euler 积分，每回合至多 500 步。策略和价值头共享两层 64 单元 tanh。每轮采样 1,024 步，训练 4 个 epoch，每批 64 条，合计 48 轮、49,152 个环境步和 3,072 次优化器更新。GAE 取 γ=0.99、λ=0.95。每个小批次归一化优势，策略比率限制在 [0.8,1.2]，价值 MSE 系数 0.5，熵系数 0.01。训练奖励缩放到 0.1，评估计分保持环境原始尺度。Adam 学习率从 0.00075 按轮次线性递减，epsilon 为 1e−5，最大梯度范数为 0.5。
 

@@ -98,15 +98,22 @@ fn minibatch(
 }
 
 ///|
-fn train(seed : UInt64) -> Agent raise TensorError {
+const WIDTH = 64
+
+///|
+const EVALUATION_SEED = 1979UL
+
+///|
+fn train(seed : UInt64) -> @nn.Sequential raise TensorError {
   let rng = @ts.generator(seed)
-  let net = agent(4, 64, 2, rng)
+  let net = agent(4, WIDTH, 2, rng)
+  let actor = @nn.Sequential([net.encoder, net.policy])
   let mut state = reset(rng)
   let rollout = 1024
   let batch_size = 64
   let rounds = 48
-  let baseline = net.evaluate(100, seed=1979UL)
-  println("Seed \{seed}, initial return \{net.evaluate(10)}")
+  let baseline = evaluate(actor, 100, seed=EVALUATION_SEED)
+  println("Seed \{seed}, initial return \{evaluate(actor, 10)}")
   for round in 0..<rounds {
     let (samples, last) = net.collect(state, rollout, rng)
     state = last
@@ -121,15 +128,15 @@ fn train(seed : UInt64) -> Agent raise TensorError {
       }
     }
     if (round + 1) % 8 == 0 {
-      let score = net.evaluate(10)
+      let score = evaluate(actor, 10)
       println("\{(round+1)*rollout} steps, mean return \{score}")
     }
   }
-  let final_score = net.evaluate(100, seed=1979UL)
+  let final_score = evaluate(actor, 100, seed=EVALUATION_SEED)
   println(
     "100 independent evaluation starts, mean return \{baseline} -> \{final_score}",
   )
-  net
+  actor
 }
 
 ///|
@@ -150,24 +157,22 @@ fn main {
 async fn main {
   let destination = match @env.args() {
     [_] => None
+    [_, "--eval", path] => {
+      let actor = decode_actor(@fs.read_binary(path))
+      let score = evaluate(actor, 100, seed=EVALUATION_SEED)
+      println("100 independent evaluation starts, mean return \{score}")
+      return
+    }
     [_, "--export-dir", dir] => Some(dir)
     _ => {
-      println("Usage: ppo [--export-dir DIRECTORY]")
+      println("Usage: ppo [--export-dir DIRECTORY | --eval FILE]")
       @env.exit(2)
     }
   }
   for seed in seeds {
-    let net = train(seed)
+    let actor = train(seed)
     if destination is Some(dir) {
-      let params = net.encoder.parameters() + net.policy.parameters()
-      let names = [
-        "0.weight", "0.bias", "2.weight", "2.bias", "4.weight", "4.bias",
-      ]
-      let weights = Map([])
-      for i, p in params {
-        weights[names[i]] = p.value(mode=Eval)
-      }
-      let bytes = @safetensors.encode(weights, metadata={ "format": "pt" })
+      let bytes = encode_actor(actor)
       @fs.write_binary(
         "\{dir}/actor-\{seed}.safetensors",
         bytes,
