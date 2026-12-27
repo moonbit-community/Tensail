@@ -13,6 +13,7 @@ priv struct MetalDriver {
   allocate : (Int32) -> MetalHandle
   download : (MetalHandle, FixedArray[Float]) -> Bool
   compute : (Bytes, FixedArray[Int32], Int32, Int32, FixedArray[Byte]) -> MetalHandle
+  mps_aligned : (Int32, Int32, Int32) -> Bool
   matmul : (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Bool, Bool) -> MetalHandle
   compact : Bool
   simd_matrix : Bool
@@ -116,7 +117,7 @@ pub fn MetalTensor::dtype(self : MetalTensor) -> DType {
 }
 
 ///|
-/// Whether the loaded plugin supports direct 16-bit transfers and FP16 MPS products.
+/// Whether the loaded plugin supports direct 16-bit transfers.
 pub fn metal_compact_available() -> Bool {
   metal_driver is Some(driver) && driver.compact
 }
@@ -350,7 +351,8 @@ pub fn Plan::metal(
         // with half inputs to MPS. Keep mixed products in our own kernels.
         if a == F32 &&
           b == F32 &&
-          step.mps_shape(self, dims) is Some((rows, count)) {
+          step.mps_shape(self, dims) is Some((rows, count)) &&
+          (driver.mps_aligned)(rows, dims.n, dims.k) {
           let op = (driver.matmul)(
             slots[0],
             slots[1],

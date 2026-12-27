@@ -58,6 +58,13 @@ static void init_metal(void) {
 }
 #endif
 
+// MPS can read past the last row or column of a partial tile, including
+// when its recommended row pitch is used. Apply the same rule to eager
+// and resident GEMM before calling any version of the plugin.
+MOONBIT_FFI_EXPORT int32_t tensail_mps_aligned(int32_t m, int32_t n, int32_t k) {
+    return (m % 32 == 0 && n % 32 == 0 && k % 32 == 0);
+}
+
 MOONBIT_FFI_EXPORT int32_t tensail_metal_threshold(void) {
 #ifdef __APPLE__
     return metal_min_dim;

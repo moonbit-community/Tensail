@@ -34,6 +34,9 @@ extern "c" fn graph_compute(
 ) -> MetalHandle = "tensail_graph_compute"
 
 ///|
+extern "c" fn mps_aligned(m : Int32, n : Int32, k : Int32) -> Bool = "tensail_mps_aligned"
+
+///|
 extern "c" fn graph_has_compact() -> Bool = "tensail_graph_has_compact"
 
 ///|
@@ -98,6 +101,7 @@ let metal_driver : MetalDriver? = if blas_backend == Accelerate &&
     allocate: graph_allocate,
     download: graph_download,
     compute: graph_compute,
+    mps_aligned,
     matmul: graph_matmul,
     compact: graph_has_compact(),
     simd_matrix: graph_simd_matrix(),

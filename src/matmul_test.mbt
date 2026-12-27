@@ -147,18 +147,18 @@ test "backend dispatch for batched products and adjoints" {
     Some(name) => fail("unknown test backend \{name}")
     None => ()
   }
-  let x = padded_matrix(3, 7, F32).t().broadcast_to([2, 7, 3]).track()
-  let y = padded_matrix(5, 3, F32).t().track()
+  let x = padded_matrix(32, 64, F32).t().broadcast_to([2, 64, 32]).track()
+  let y = padded_matrix(96, 32, F32).t().track()
   let result = x.matmul(y)
   let gradients = result.sum().backward()
   assert_close(result, x.cast(F64).matmul(y.cast(F64)).to_array())
   assert_close(
     gradients.get(y),
-    x.sum_axes([0, 1]).reshape([3, 1]).broadcast_to([3, 5]).to_array(),
+    x.sum_axes([0, 1]).reshape([32, 1]).broadcast_to([32, 96]).to_array(),
   )
   assert_close(
     gradients.get(x),
-    y.sum(axis=1).broadcast_to([2, 7, 3]).to_array(),
+    y.sum(axis=1).broadcast_to([2, 64, 32]).to_array(),
   )
   if before is Some(stats) && stats.min_dim == 1 {
     guard @tensail.metal_stats() is Some(after) else {
@@ -192,4 +192,16 @@ test "successive matrix products overwrite scratch and preserve prior outputs" {
     assert_eq(actual.to_array(), want.to_array())
     assert_eq(saved.to_array(), snapshot)
   }
+}
+
+///|
+test "partial products stay on host even with a forced eager Metal threshold" {
+  guard @tensail.metal_stats() is Some(before) else { return }
+  for (m, n, k) in [(32, 35, 64), (48, 48, 48), (127, 128, 128), (64, 64, 31)] {
+    let y = @tensail.ones([m, k]).matmul(@tensail.ones([k, n]))
+    assert_eq(y.at([m - 1, n - 1]), k.to_double())
+  }
+  let after = @tensail.metal_stats().unwrap()
+  assert_eq(after.completed, before.completed)
+  assert_eq(after.fallbacks, before.fallbacks)
 }

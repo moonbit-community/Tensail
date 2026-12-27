@@ -94,7 +94,8 @@ MOONBIT_FFI_EXPORT void tensail_sgemm(
     int32_t co, int32_t m, int32_t n, int32_t k, int32_t lda, int32_t ldb,
     int32_t ta, int32_t tb) {
 #ifdef __APPLE__
-    if (metal_sgemm && m >= metal_min_dim && n >= metal_min_dim && k >= metal_min_dim) {
+    if (metal_sgemm && m >= metal_min_dim && n >= metal_min_dim &&
+        k >= metal_min_dim && tensail_mps_aligned(m, n, k)) {
         if (metal_sgemm(a + ao, b + bo, c + co, m, n, k, lda, ldb, ta, tb)) {
             atomic_fetch_add(&metal_calls, 1);
             return;
