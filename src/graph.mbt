@@ -35,6 +35,7 @@ priv enum Operation {
   Zip(Binary)
   Pack(Half)
   Matmul(GemmShape)
+  Affine(GemmShape)
   Sum(axis~ : Int32?, keepdim~ : Bool, mean~ : Bool)
   Softmax(Normalization)
   Normalize(suffix~ : Array[Int32], eps~ : Double, center~ : Bool)
@@ -68,6 +69,9 @@ fn Graph::record(
   shape : Array[Int32],
 ) -> Expr {
   let id = self.nodes.length()
+  if op is Input {
+    self.inputs.push(id)
+  }
   self.nodes.push({ op, args, shape, })
   { graph: self, id, }
 }
@@ -79,7 +83,6 @@ pub fn Graph::input(
   shape : ArrayView[Int32],
 ) -> Expr raise TensorError {
   ignore(checked_numel(shape))
-  self.inputs.push(self.nodes.length())
   self.record(Input, [], shape.to_owned())
 }
 
@@ -212,11 +215,25 @@ pub fn Expr::matmul(
   transpose_a~ : Bool = false,
   transpose_b~ : Bool = false,
 ) -> Expr raise TensorError {
+  self.product(rhs, transpose_a, transpose_b, None)
+}
+
+///|
+fn Expr::product(
+  self : Expr,
+  rhs : Expr,
+  transpose_a : Bool,
+  transpose_b : Bool,
+  bias : Expr?,
+) -> Expr raise TensorError {
   self.graph.check_owner(rhs)
   let (a, ta) = self.gemm_operand(transpose_a)
   let (b, tb) = rhs.gemm_operand(transpose_b)
   let dims = gemm_shape(a.dims(), b.dims(), ta, tb)
-  self.graph.record(Matmul(dims), [a.id, b.id], dims.output)
+  match bias {
+    None => self.graph.record(Matmul(dims), [a.id, b.id], dims.output)
+    Some(c) => self.graph.record(Affine(dims), [a.id, b.id, c.id], dims.output)
+  }
 }
 
 ///|
@@ -230,11 +247,8 @@ pub fn Expr::linear(
     self.graph.check_owner(b)
   }
   ignore(linear_width(self.dims(), weight.dims(), bias.map(b => b.dims())))
-  let y = self.matmul(weight, transpose_b=true)
-  match bias {
-    None => y
-    Some(b) => y.add(b)
-  }
+  // Keep the bias inside the rounding boundary of a compact host result.
+  self.product(weight, false, true, bias)
 }
 
 ///|

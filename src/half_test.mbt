@@ -156,3 +156,27 @@ test "Float32 conversion spans agree with the wide codec at every finite half mi
     assert_true(actual == expected)
   }
 }
+
+///|
+test "captured compact linear adds bias before the only rounding of the result" {
+  for (dtype, delta) in [(@tensail.F16, 1.0 / 1024), (BF16, 1.0 / 128)] {
+    let x = @tensail.full([2, 3, 1], 1.0 + delta, dtype~)
+    let w = @tensail.full([1, 1], 1.0 + delta, dtype~)
+    let b = @tensail.full([1], -1.0 - 2 * delta, dtype~)
+    let y = x.linear(w, bias=b)
+    assert_eq(y.to_array(), Array::make(6, delta * delta))
+    let p = @tensail.capture([x, w, b], xs => [xs[0].linear(xs[1], bias=xs[2])])
+    for fuse in [false, true] {
+      assert_eq(p.run([x, w, b], fuse~)[0].to_array(), y.to_array())
+    }
+    let joint = p.with_gradients([0, 1, 2], seed=true)
+    let outputs = joint.run([x, w, b, @tensail.ones(y.shape(), dtype~)])
+    assert_eq(outputs[0].to_array(), y.to_array())
+    assert_eq(outputs[1].to_array(), Array::make(6, 1.0 + delta))
+    assert_eq(
+      outputs[2].item(),
+      @tensail.scalar(6 * (1.0 + delta), dtype~).item(),
+    )
+    assert_eq(outputs[3].item(), 6.0)
+  }
+}

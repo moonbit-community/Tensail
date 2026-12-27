@@ -126,7 +126,8 @@ fn Expr::pullback(
       }
       partial.sum_to(if index == 0 { x.dims() } else { b.dims() })
     }
-    Matmul(dims) => {
+    Affine(_) if index == 2 => g.sum_to(self.graph.nodes[node.args[2]].shape)
+    Matmul(dims) | Affine(dims) => {
       let b : Expr = { graph: self.graph, id: node.args[1], }
       dims.pullback(x, b, index, g)
     }

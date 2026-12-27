@@ -19,9 +19,17 @@ pub fn Graph::compile(
   guard !outputs.is_empty() else {
     raise InvalidArgument("a plan needs at least one output")
   }
-  let uses = Array::make(self.nodes.length(), 0)
   for expr in outputs {
     self.check_owner(expr)
+  }
+  self.snapshot(outputs)
+}
+
+///|
+/// Input shapes and graph ownership are already checked at public boundaries.
+fn Graph::snapshot(self : Graph, outputs : ArrayView[Expr]) -> Plan {
+  let uses = Array::make(self.nodes.length(), 0)
+  for expr in outputs {
     uses[expr.id] += 1
   }
   // Appending an operation only references earlier values. A reverse scan
@@ -168,6 +176,11 @@ fn Instruction::eval(
     Map(op) => op.eval(arg(0))
     Zip(op) => arg(0).binary(arg(1), op)
     Pack(kind) => arg(0).round_operand(kind)
+    Affine(dims) => {
+      let a = if dims.ta { arg(0).t() } else { arg(0) }
+      let w = if dims.tb { arg(1) } else { arg(1).t() }
+      a.linear(w, bias=arg(2))
+    }
     Matmul(dims) => {
       let a = if dims.ta { arg(0).t() } else { arg(0) }
       let b = if dims.tb { arg(1).t() } else { arg(1) }

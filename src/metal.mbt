@@ -264,6 +264,7 @@ pub fn Plan::metal(
   compact~ : ArrayView[Int32] = [],
 ) -> MetalPlan raise TensorError {
   let driver = require_metal()
+  let self = self.lower_products(None)
   let formats = self.input_formats(compact, driver.precision)
   let schedule = self.schedule(fuse, formats~)
   let kernels = []
@@ -297,7 +298,7 @@ pub fn Plan::metal(
     let dest = schedule.slots[step.result]
     let overwrite = slots.search(dest)
     let shader = match node.op {
-      Input | Reshape(_) | Detach | Contiguous =>
+      Input | Reshape(_) | Detach | Contiguous | Affine(_) =>
         abort("non-executable step in Metal schedule")
       Fill(_) | Expand | Map(_) | Zip(_) =>
         step.map_shader(self, size, overwrite?)

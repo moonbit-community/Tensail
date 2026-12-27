@@ -18,41 +18,49 @@ fn operand_kind(dtype : DType) -> Half raise TensorError {
 /// outputs remain Float32. Apply after with_gradients to autocast the
 /// backward products too. Reapplying replaces the previous packing policy.
 pub fn Plan::autocast(self : Plan, dtype : DType) -> Plan raise TensorError {
-  self.with_precision(operand_kind(dtype))
+  self.lower_products(Some(operand_kind(dtype)))
 }
 
 ///|
-fn Plan::with_precision(self : Plan, kind : Half) -> Plan raise TensorError {
+/// Float32 backends can split an affine projection into a product and a
+/// fusible bias addition. A new precision policy also replaces prior packs.
+fn Plan::lower_products(self : Plan, kind : Half?) -> Plan {
+  if kind is None && !self.nodes.any(node => node.op is Affine(_)) {
+    return self
+  }
   let graph = Graph()
   let values = Array::makei(self.input_count, i => {
-    graph.input(self.nodes[i].shape)
+    graph.record(Input, [], self.nodes[i].shape)
   })
   let packed : Map[Int32, Expr] = Map([])
   fn operand(x : Expr) -> Expr {
+    guard kind is Some(format) else { return x }
     if packed.get(x.id) is Some(p) {
       return p
     }
-    let p = x.pack(kind)
+    let p = x.pack(format)
     packed[x.id] = p
     p
   }
   for i in self.input_count..<self.nodes.length() {
     let node = self.nodes[i]
-    if node.op is Pack(_) {
-      values.push(values[node.args[0]])
-      continue
-    }
-    let args = node.args.map(id => {
-      let x = values[id]
-      if node.op is Matmul(_) {
-        operand(x).id
-      } else {
-        x.id
+    let result = match node.op {
+      Pack(_) if kind is Some(_) => values[node.args[0]]
+      Matmul(dims) | Affine(dims) => {
+        let a = operand(values[node.args[0]])
+        let b = operand(values[node.args[1]])
+        let y = graph.record(Matmul(dims), [a.id, b.id], node.shape)
+        if node.op is Affine(_) {
+          graph.record(Zip(Plus), [y.id, values[node.args[2]].id], node.shape)
+        } else {
+          y
+        }
       }
-    })
-    values.push(graph.record(node.op, args, node.shape))
+      _ => graph.record(node.op, node.args.map(id => values[id].id), node.shape)
+    }
+    values.push(result)
   }
-  graph.compile(self.outputs.map(id => values[id]))
+  graph.snapshot(self.outputs.map(id => values[id]))
 }
 
 ///|
@@ -64,7 +72,7 @@ pub fn DynamicPlan::autocast(
   let kind = operand_kind(dtype)
   let build = self.build
   DynamicPlan::create(self.spec, self.capacity, (shapes, samples) => {
-    build(shapes, samples).with_precision(kind)
+    build(shapes, samples).lower_products(Some(kind))
   })
 }
 

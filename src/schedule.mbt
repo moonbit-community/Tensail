@@ -14,7 +14,7 @@ pub struct MetalSummary {
 ///|
 /// Inspect fusion and temporary storage without a GPU or a driver.
 pub fn Plan::metal_summary(self : Plan, fuse~ : Bool = true) -> MetalSummary {
-  self.schedule(fuse).summary
+  self.lower_products(None).schedule(fuse).summary
 }
 
 ///|
