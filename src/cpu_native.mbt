@@ -100,7 +100,7 @@ fn vector_kernel(
   let f64 = vector_symbol(double)
   x => {
     let n = x.numel()
-    if !x.is_contiguous() || n == 0 {
+    if !x.layout.contiguous || n == 0 {
       return x.map_raw(fallback)
     }
     let offset = x.layout.offset
@@ -220,7 +220,7 @@ fn tiled_vector(
   let double = vector_symbol(symbols.1)
   x => {
     let n = x.numel()
-    if !x.is_contiguous() || n < 64 {
+    if !x.layout.contiguous || n < 64 {
       return fallback(x)
     }
     let start = x.layout.offset

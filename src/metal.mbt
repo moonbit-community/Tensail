@@ -84,6 +84,7 @@ struct MetalTensor {
 /// Upload logical tensor contents. Detach tracked tensors explicitly to
 /// keep a transfer from silently severing the eager gradient graph.
 pub fn Tensor::to_metal(self : Tensor) -> MetalTensor raise TensorError {
+  capture_forbidden("device transfer during capture")
   guard self.dtype() == F32 else {
     raise DTypeError("Metal graphs require Float32 inputs")
   }

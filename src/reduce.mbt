@@ -212,7 +212,11 @@ pub fn Tensor::sum(
   axis? : Int32,
   keepdim~ : Bool = false,
 ) -> Tensor raise TensorError {
-  self.reduce_sum(selected_axes(self.rank(), axis), keepdim, false)
+  let out = self.reduce_sum(selected_axes(self.rank(), axis), keepdim, false)
+  if recording.val is Some(r) {
+    return r.save(out, r.require(self).reduce(axis, keepdim, false))
+  }
+  out
 }
 
 ///|
@@ -232,7 +236,11 @@ pub fn Tensor::mean(
   axis? : Int32,
   keepdim~ : Bool = false,
 ) -> Tensor raise TensorError {
-  self.reduce_sum(selected_axes(self.rank(), axis), keepdim, true)
+  let out = self.reduce_sum(selected_axes(self.rank(), axis), keepdim, true)
+  if recording.val is Some(r) {
+    return r.save(out, r.require(self).reduce(axis, keepdim, true))
+  }
+  out
 }
 
 ///|

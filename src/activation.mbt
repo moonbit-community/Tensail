@@ -2,7 +2,9 @@
 /// Rectified linear unit. The derivative at zero is zero.
 pub fn Tensor::relu(self : Tensor) -> Tensor {
   let out = self.scalar_op(Rectify)
-  out.with_parent(self, g => out.activation_grad(g, Rectified))
+  out
+  .with_parent(self, g => out.activation_grad(g, Rectified))
+  .observed(self, x => x.relu())
 }
 
 ///|
@@ -21,7 +23,9 @@ pub fn Tensor::leaky_relu(self : Tensor, slope~ : Double = 0.01) -> Tensor {
 /// Hyperbolic tangent.
 pub fn Tensor::tanh(self : Tensor) -> Tensor {
   let out = vec_tanh(self)
-  out.with_parent(self, g => out.activation_grad(g, Hyperbolic))
+  out
+  .with_parent(self, g => out.activation_grad(g, Hyperbolic))
+  .observed(self, x => x.tanh())
 }
 
 ///|
@@ -85,7 +89,9 @@ let vec_sigmoid : VectorFn = Smooth::Sigmoid.kernel()
 /// Logistic sigmoid without exponentiating a large positive magnitude.
 pub fn Tensor::sigmoid(self : Tensor) -> Tensor {
   let out = vec_sigmoid(self)
-  out.with_parent(self, g => out.activation_grad(g, Logistic))
+  out
+  .with_parent(self, g => out.activation_grad(g, Logistic))
+  .observed(self, x => x.sigmoid())
 }
 
 ///|
@@ -120,7 +126,9 @@ let vec_silu_slope : VectorFn = Smooth::SiluSlope.kernel()
 /// Sigmoid linear unit, also called Swish.
 pub fn Tensor::silu(self : Tensor) -> Tensor {
   let x = self.detach()
-  vec_silu(self).with_parent(self, g => g.mul(vec_silu_slope(x)))
+  vec_silu(self)
+  .with_parent(self, g => g.mul(vec_silu_slope(x)))
+  .observed(self, x => x.silu())
 }
 
 ///|
@@ -157,7 +165,9 @@ let vec_gelu_slope : VectorFn = Smooth::GeluSlope.kernel()
 /// Gaussian error linear unit with the tanh approximation.
 pub fn Tensor::gelu(self : Tensor) -> Tensor {
   let x = self.detach()
-  vec_gelu(self).with_parent(self, g => g.mul(vec_gelu_slope(x)))
+  vec_gelu(self)
+  .with_parent(self, g => g.mul(vec_gelu_slope(x)))
+  .observed(self, x => x.gelu())
 }
 
 ///|

@@ -36,12 +36,14 @@ pub fn Indices::at(
   self : Indices,
   indices : ArrayView[Int32],
 ) -> Int32 raise TensorError {
+  capture_forbidden("host read during capture (at)")
   self.data[self.layout.locate(indices)]
 }
 
 ///|
 /// Copy indices in logical order.
 pub fn Indices::to_array(self : Indices) -> Array[Int32] {
+  capture_barrier("host read during capture (to_array)")
   Array::makei(self.numel(), i => self.data[self.layout.position(i)])
 }
 

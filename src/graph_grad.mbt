@@ -217,3 +217,34 @@ fn GemmShape::pullback(
     db.sum_to(b.dims()).reshape(y.dims())
   }
 }
+
+///|
+/// Append first-order gradients of one output in the requested input order.
+/// With seed=true the final plan input supplies the cotangent, which can be
+/// a loss scale for a scalar objective. Existing input positions are stable.
+pub fn Plan::with_gradients(
+  self : Plan,
+  wrt : ArrayView[Int32],
+  output~ : Int32 = 0,
+  seed~ : Bool = false,
+) -> Plan raise TensorError {
+  guard output >= 0 && output < self.outputs.length() else {
+    raise IndexError("invalid differentiation output")
+  }
+  let graph = Graph()
+  let inputs = Array::makei(self.input_count, i => {
+    graph.input(self.nodes[i].shape)
+  })
+  let targets = Array::makei(wrt.length(), i => {
+    let index = wrt[i]
+    guard index >= 0 && index < self.input_count else {
+      raise IndexError("invalid differentiation input \{index}")
+    }
+    inputs[index]
+  })
+  let values = graph.apply(self, inputs)
+  let y = values[output]
+  let cotangent = if seed { Some(graph.input(y.dims())) } else { None }
+  values.append(graph.gradients(y, targets, seed?=cotangent))
+  graph.compile(values)
+}

@@ -175,6 +175,7 @@ pub fn Plan::run(
   inputs : ArrayView[Tensor],
   fuse~ : Bool = true,
 ) -> Array[Tensor] raise TensorError {
+  capture_forbidden("compose existing plans with Graph::apply")
   self.check_count(inputs.length())
   let values = Array::make(self.nodes.length(), None)
   let mut tracking = false

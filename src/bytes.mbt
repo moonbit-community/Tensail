@@ -22,6 +22,7 @@ pub fn Tensor::write_bytes_le(
   out : FixedArray[Byte],
   offset~ : Int32 = 0,
 ) -> Unit raise TensorError {
+  capture_forbidden("host read during capture (write_bytes_le)")
   guard offset >= 0 &&
     offset <= out.length() &&
     self.numel() <= (out.length() - offset) / self.dtype().byte_size() else {

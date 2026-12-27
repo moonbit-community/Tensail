@@ -94,6 +94,7 @@ pub fn rand(
   dtype~ : DType = F32,
   requires_grad~ : Bool = false,
 ) -> Tensor raise TensorError {
+  capture_forbidden("random input must be supplied as a tensor")
   let width = high - low
   guard width.is_finite() && width > 0.0 else {
     raise InvalidArgument("uniform range must have positive finite width")
@@ -111,6 +112,7 @@ pub fn randn(
   dtype~ : DType = F32,
   requires_grad~ : Bool = false,
 ) -> Tensor raise TensorError {
+  capture_forbidden("random input must be supplied as a tensor")
   guard mean.is_finite() && std.is_finite() && std >= 0.0 else {
     raise InvalidArgument(
       "expected a finite mean and nonnegative finite standard deviation",

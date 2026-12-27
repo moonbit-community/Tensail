@@ -65,21 +65,22 @@ fn[A : Real, B : Real] convert_run(
 ///|
 /// Return the same tensor when already row-major, otherwise pack logical values.
 pub fn Tensor::contiguous(self : Tensor) -> Tensor {
-  if self.is_contiguous() {
+  if self.layout.contiguous {
     return self
   }
   let result = dense(
-    Buffer::filled(self.numel(), 0.0, self.dtype()),
+    Buffer::filled(self.numel(), 0.0, self.buf.dtype()),
     self.layout.shape,
   )
   copy_into(self, result.buf, result.layout)
-  { ..result, node: self.node, }
+  let out = { ..result, node: self.node, }
+  out.observed(self, x => x)
 }
 
 ///|
 /// Convert storage precision. Backward converts gradients to the input precision.
 pub fn Tensor::cast(self : Tensor, dtype : DType) -> Tensor {
-  let old = self.dtype()
+  let old = self.buf.dtype()
   if old == dtype {
     return self
   }
@@ -111,7 +112,11 @@ fn Tensor::do_reshape(
     None if copy => self.contiguous().as_view(Layout::dense(shape))
     None => raise ShapeError("view crosses a stride discontinuity, use reshape")
   }
-  result.with_parent(self, g => g.reshape(old))
+  let out = result.with_parent(self, g => g.reshape(old))
+  if recording.val is Some(r) {
+    return r.save(out, r.require(self).reshape(shape))
+  }
+  out
 }
 
 ///|
@@ -196,7 +201,9 @@ pub fn Tensor::permute(
   let shape = order.map(i => self.layout.shape[i])
   let strides = order.map(i => self.layout.strides[i])
   let result = self.as_view(Layout::view(shape, strides, self.layout.offset))
-  result.with_parent(self, g => g.permute(inverse_order(order)))
+  result
+  .with_parent(self, g => g.permute(inverse_order(order)))
+  .observed(self, x => x.reorder(order))
 }
 
 ///|
@@ -212,11 +219,15 @@ pub fn Tensor::transpose(
     return self
   }
   let shape = self.shape()
-  let strides = self.strides()
+  let strides = self.layout.strides.copy()
   shape.swap(i, j)
   strides.swap(i, j)
   let result = self.as_view(Layout::view(shape, strides, self.layout.offset))
-  result.with_parent(self, g => g.transpose(i, j))
+  let out = result.with_parent(self, g => g.transpose(i, j))
+  if recording.val is Some(r) {
+    return r.save(out, r.require(self).transpose(i, j))
+  }
+  out
 }
 
 ///|
@@ -232,7 +243,7 @@ pub fn Tensor::flip(self : Tensor, axis : Int32) -> Tensor raise TensorError {
   if self.numel() == 0 || self.layout.shape[i] == 1 {
     return self
   }
-  let strides = self.strides()
+  let strides = self.layout.strides.copy()
   let offset = self.layout.offset + (self.layout.shape[i] - 1) * strides[i]
   strides[i] = -strides[i]
   let result = self.as_view(Layout::view(self.layout.shape, strides, offset))
@@ -278,7 +289,9 @@ pub fn Tensor::slice(
 fn Tensor::slice_view(self : Tensor, slice : AxisSlice) -> Tensor {
   let old = self.layout.shape
   let result = self.as_view(slice.layout(self.layout))
-  result.with_parent(self, g => slice.scatter(g, old))
+  result
+  .with_parent(self, g => slice.scatter(g, old))
+  .observed(self, x => x.slice_view(slice))
 }
 
 ///|
@@ -315,7 +328,11 @@ pub fn Tensor::broadcast_to(
   ignore(checked_numel(shape))
   let old = self.layout.shape
   let layout = self.layout.expand(shape.to_owned())
-  self.as_view(layout).with_parent(self, g => g.sum_to(old))
+  let out = self.as_view(layout).with_parent(self, g => g.sum_to(old))
+  if recording.val is Some(r) {
+    return r.save(out, r.require(self).broadcast_to(shape))
+  }
+  out
 }
 
 ///|

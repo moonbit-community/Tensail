@@ -27,24 +27,28 @@ pub fn Mask::shape(self : Mask) -> Array[Int32] {
 ///|
 /// Export in logical order.
 pub fn Mask::to_array(self : Mask) -> Array[Bool] {
+  capture_barrier("host read during capture (to_array)")
   Array::makei(self.layout.len, i => self.data[self.layout.position(i)])
 }
 
 ///|
 /// Test if all elements are true. True for an empty mask.
 pub fn Mask::all(self : Mask) -> Bool {
+  capture_barrier("host read during capture (all)")
   self.layout.len == 0 || self.data.all(x => x)
 }
 
 ///|
 /// Test if any element is true.
 pub fn Mask::any(self : Mask) -> Bool {
+  capture_barrier("host read during capture (any)")
   self.layout.len != 0 && self.data.any(x => x)
 }
 
 ///|
 /// Count true logical positions, including broadcast repetitions.
 pub fn Mask::count(self : Mask) -> Int32 {
+  capture_barrier("host read during capture (count)")
   let mut result = 0
   for i in 0..<self.layout.len {
     if self.data[self.layout.position(i)] {
@@ -189,6 +193,7 @@ fn[T : Real] finite_span(x : FixedArray[T], start : Int32, n : Int32) -> Bool {
 ///|
 /// Test finiteness without constructing a mask.
 pub fn Tensor::all_finite(self : Tensor) -> Bool {
+  capture_barrier("host read during capture (all_finite)")
   if self.is_contiguous() {
     let start = self.layout.offset
     match self.buf {

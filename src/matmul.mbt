@@ -5,6 +5,10 @@ pub fn Tensor::matmul(
   self : Tensor,
   other : Tensor,
 ) -> Tensor raise TensorError {
+  if recording.val is Some(r) {
+    let expr = r.require(self).matmul(r.require(other))
+    return r.save(r.eager(() => self.matmul(other)), expr)
+  }
   check_dtype(self, other)
   let a = self.rank()
   let b = other.rank()
@@ -85,6 +89,11 @@ pub fn Tensor::linear(
   weight : Tensor,
   bias? : Tensor,
 ) -> Tensor raise TensorError {
+  if recording.val is Some(r) {
+    let b = bias.map(t => r.require(t))
+    let expr = r.require(self).linear(r.require(weight), bias?=b)
+    return r.save(r.eager(() => self.linear(weight, bias?)), expr)
+  }
   check_dtype(self, weight)
   if bias is Some(b) {
     check_dtype(self, b)

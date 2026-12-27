@@ -15,6 +15,8 @@ pub let blas_backend : BlasBackend
 
 pub fn broadcast_shapes(ArrayView[Int32], ArrayView[Int32]) -> Array[Int32] raise TensorError
 
+pub fn capture(ArrayView[Tensor], (Array[Tensor]) -> Array[Tensor] raise TensorError) -> Plan raise TensorError
+
 pub fn cat(ArrayView[Tensor], axis? : Int32) -> Tensor raise TensorError
 
 pub fn causal_mask(Int32, Int32, diagonal? : Int32) -> Mask raise TensorError
@@ -69,6 +71,7 @@ pub(all) suberror TensorError {
   GradientError(String)
   LinearAlgebraError(String)
   DeviceError(String)
+  CaptureError(String)
   InvalidArgument(String)
 }
 
@@ -106,6 +109,7 @@ pub(all) enum Dim {
 
 type DynamicPlan
 pub fn DynamicPlan::DynamicPlan(ArrayView[Array[Dim]], (Graph, Array[Expr]) -> Array[Expr] raise TensorError, capacity? : Int32) -> Self raise TensorError
+pub fn DynamicPlan::capture(ArrayView[Array[Dim]], (Array[Tensor]) -> Array[Tensor] raise TensorError, capacity? : Int32) -> Self raise TensorError
 pub fn DynamicPlan::clear_cache(Self) -> Unit
 pub fn DynamicPlan::metal(Self, ArrayView[Array[Int32]]) -> MetalPlan raise TensorError
 pub fn DynamicPlan::prepare(Self, ArrayView[Tensor]) -> Plan raise TensorError
@@ -227,6 +231,7 @@ pub fn Plan::metal(Self, fuse? : Bool) -> MetalPlan raise TensorError
 pub fn Plan::metal_summary(Self, fuse? : Bool) -> MetalSummary
 pub fn Plan::output_shapes(Self) -> Array[Array[Int32]]
 pub fn Plan::run(Self, ArrayView[Tensor], fuse? : Bool) -> Array[Tensor] raise TensorError
+pub fn Plan::with_gradients(Self, ArrayView[Int32], output? : Int32, seed? : Bool) -> Self raise TensorError
 
 type Tensor
 pub fn Tensor::abs(Self) -> Self

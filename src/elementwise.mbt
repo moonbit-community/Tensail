@@ -181,6 +181,10 @@ fn Tensor::binary(
   other : Tensor,
   op : Binary,
 ) -> Tensor raise TensorError {
+  if recording.val is Some(r) {
+    let expr = r.require(self).zip(r.require(other), op)
+    return r.save(r.eager(() => self.binary(other, op)), expr)
+  }
   let shape = if self.layout.shape == other.layout.shape {
     self.layout.shape
   } else {
@@ -400,13 +404,19 @@ fn Tensor::scalar_op(self : Tensor, op : ScalarOp) -> Tensor {
 ///|
 /// Multiply by a scalar.
 pub fn Tensor::scale(self : Tensor, factor : Double) -> Tensor {
-  self.scalar_op(Scale(factor)).with_parent(self, g => g.scale(factor))
+  self
+  .scalar_op(Scale(factor))
+  .with_parent(self, g => g.scale(factor))
+  .observed(self, x => x.scale(factor))
 }
 
 ///|
 /// Add a scalar.
 pub fn Tensor::shift(self : Tensor, delta : Double) -> Tensor {
-  self.scalar_op(Shift(delta)).with_parent(self, g => g)
+  self
+  .scalar_op(Shift(delta))
+  .with_parent(self, g => g)
+  .observed(self, x => x.shift(delta))
 }
 
 ///|

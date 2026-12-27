@@ -117,7 +117,11 @@ pub fn scalar(
   dtype~ : DType = F32,
   requires_grad~ : Bool = false,
 ) -> Tensor {
-  dense(Buffer::filled(1, value, dtype), [], requires_grad~)
+  let t = dense(Buffer::filled(1, value, dtype), [], requires_grad~)
+  if recording.val is Some(r) && !requires_grad {
+    return r.save(t, r.graph.record(Fill(value), [], []))
+  }
+  t
 }
 
 ///|
@@ -173,6 +177,7 @@ pub fn Tensor::size(self : Tensor, axis : Int32) -> Int32 raise TensorError {
 ///|
 /// Element strides, in the same order as the dimensions.
 pub fn Tensor::strides(self : Tensor) -> Array[Int32] {
+  capture_barrier("capture cannot depend on strides")
   self.layout.strides.copy()
 }
 
@@ -185,19 +190,27 @@ pub fn Tensor::numel(self : Tensor) -> Int32 {
 ///|
 /// Whether the elements are adjacent in row-major order.
 pub fn Tensor::is_contiguous(self : Tensor) -> Bool {
+  capture_barrier("capture cannot depend on storage layout")
   self.layout.contiguous
 }
 
 ///|
 /// Whether two tensors refer to the same allocation, possibly at different offsets.
 pub fn Tensor::shares_storage(self : Tensor, other : Tensor) -> Bool {
+  capture_barrier("host read during capture (shares_storage)")
   physical_equal(self.buf, other.buf)
 }
 
 ///|
 /// Storage precision.
 pub fn Tensor::dtype(self : Tensor) -> DType {
-  match self.buf {
+  capture_barrier("capture cannot depend on dtype")
+  self.buf.dtype()
+}
+
+///|
+fn Buffer::dtype(self : Buffer) -> DType {
+  match self {
     Singles(_) => F32
     Doubles(_) => F64
     Compact(kind, _) => kind.dtype()
@@ -206,7 +219,7 @@ pub fn Tensor::dtype(self : Tensor) -> DType {
 
 ///|
 fn check_dtype(a : Tensor, b : Tensor) -> Unit raise TensorError {
-  guard a.dtype() == b.dtype() else {
+  guard a.buf.dtype() == b.buf.dtype() else {
     raise DTypeError("mixed precision requires an explicit cast")
   }
 }
@@ -217,12 +230,14 @@ pub fn Tensor::at(
   self : Tensor,
   indices : ArrayView[Int32],
 ) -> Double raise TensorError {
+  capture_forbidden("host read during capture (at)")
   self.buf.read(self.layout.locate(indices))
 }
 
 ///|
 /// Extract the only element, regardless of rank.
 pub fn Tensor::item(self : Tensor) -> Double raise TensorError {
+  capture_forbidden("host read during capture (item)")
   guard self.numel() == 1 else {
     raise ShapeError("item requires exactly one element")
   }
@@ -232,12 +247,14 @@ pub fn Tensor::item(self : Tensor) -> Double raise TensorError {
 ///|
 /// Copy values in logical row-major order.
 pub fn Tensor::to_array(self : Tensor) -> Array[Double] {
+  capture_barrier("host read during capture (to_array)")
   Array::makei(self.numel(), i => self.buf.read(self.layout.position(i)))
 }
 
 ///|
 /// Copy values in logical row-major order, rounding to Float32.
 pub fn Tensor::to_floats(self : Tensor) -> Array[Float] {
+  capture_barrier("host read during capture (to_floats)")
   Array::makei(self.numel(), i => {
     Float::from_double(self.buf.read(self.layout.position(i)))
   })

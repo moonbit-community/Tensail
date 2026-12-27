@@ -9,6 +9,7 @@ pub(all) suberror TensorError {
   GradientError(String)
   LinearAlgebraError(String)
   DeviceError(String)
+  CaptureError(String)
   InvalidArgument(String)
 }
 

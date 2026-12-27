@@ -150,7 +150,11 @@ pub fn Tensor::layer_norm(
   normalized_shape : ArrayView[Int32],
   eps~ : Double = 1.0e-5,
 ) -> Tensor raise TensorError {
-  self.normalize_suffix(normalized_shape, eps, true)
+  let out = self.normalize_suffix(normalized_shape, eps, true)
+  if recording.val is Some(r) {
+    return r.save(out, r.require(self).normalize(normalized_shape, eps, true))
+  }
+  out
 }
 
 ///|
@@ -160,5 +164,9 @@ pub fn Tensor::rms_norm(
   normalized_shape : ArrayView[Int32],
   eps~ : Double = 1.0e-6,
 ) -> Tensor raise TensorError {
-  self.normalize_suffix(normalized_shape, eps, false)
+  let out = self.normalize_suffix(normalized_shape, eps, false)
+  if recording.val is Some(r) {
+    return r.save(out, r.require(self).normalize(normalized_shape, eps, false))
+  }
+  out
 }

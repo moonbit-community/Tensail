@@ -23,14 +23,16 @@ fn new_node(edges : Array[Edge]) -> Node {
 ///|
 /// Whether this tensor participates in reverse-mode differentiation.
 pub fn Tensor::requires_grad(self : Tensor) -> Bool {
+  capture_barrier("capture cannot depend on requires_grad")
   self.node is Some(_)
 }
 
 ///|
 /// Return a view disconnected from the current graph.
 pub fn Tensor::detach(self : Tensor) -> Tensor {
-  if self.requires_grad() {
-    { ..self, node: None, }
+  if self.node is Some(_) || recording.val is Some(_) {
+    let view = { ..self, node: None, }
+    view.observed(self, x => x.detach())
   } else {
     self
   }
@@ -39,6 +41,7 @@ pub fn Tensor::detach(self : Tensor) -> Tensor {
 ///|
 /// Start tracking an untracked input. Use detach().track() for a fresh leaf.
 pub fn Tensor::track(self : Tensor) -> Tensor {
+  capture_barrier("capture does not support new gradient leaves")
   if self.requires_grad() {
     self
   } else {
@@ -128,6 +131,7 @@ pub fn Tensor::backward(
   seed? : Tensor,
   retain_intermediates~ : Bool = false,
 ) -> Gradients raise TensorError {
+  capture_forbidden("differentiate after capturing the forward")
   guard self.node is Some(root) else {
     raise GradientError("backward requires a tracked output")
   }

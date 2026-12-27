@@ -10,6 +10,8 @@ import {
 // Values
 pub fn binary_cross_entropy_with_logits(@tensail.Tensor, @tensail.Tensor, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
 
+pub fn compile(&Module, ArrayView[@tensail.Dim], mode? : Mode, capacity? : Int32) -> CompiledModule raise @tensail.TensorError
+
 pub fn cross_entropy(@tensail.Tensor, @tensail.Indices, label_smoothing? : Double, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
 
 pub fn huber_loss(@tensail.Tensor, @tensail.Tensor, delta? : Double, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
@@ -39,6 +41,13 @@ pub(all) enum Activation {
 pub fn Activation::forward(Self, @tensail.Tensor, Mode) -> @tensail.Tensor raise @tensail.TensorError
 pub fn Activation::parameters(Self) -> Array[Parameter]
 pub impl Module for Activation
+
+type CompiledModule
+pub fn CompiledModule::clear_cache(Self) -> Unit
+pub fn CompiledModule::forward(Self, @tensail.Tensor) -> @tensail.Tensor raise @tensail.TensorError
+pub fn CompiledModule::forward_metal(Self, @tensail.MetalTensor) -> @tensail.MetalTensor raise @tensail.TensorError
+pub fn CompiledModule::prepare(Self, @tensail.Tensor) -> @tensail.Plan raise @tensail.TensorError
+pub fn CompiledModule::stats(Self) -> @tensail.CacheStats
 
 pub struct Conv2d {
   weight : Parameter

@@ -6,6 +6,7 @@ pub fn Tensor::map_with_grad(
   f : (Double) -> Double,
   derivative~ : (Double) -> Double,
 ) -> Tensor {
+  capture_barrier("custom elementwise callback during capture")
   let result = self.map_raw(f)
   if !self.requires_grad() {
     return result
@@ -30,7 +31,10 @@ pub fn Tensor::abs(self : Tensor) -> Tensor {
 /// Elementwise square.
 pub fn Tensor::square(self : Tensor) -> Tensor {
   let x = self.detach()
-  self.scalar_op(Squared).with_parent(self, g => g.mul(x).scale(2.0))
+  self
+  .scalar_op(Squared)
+  .with_parent(self, g => g.mul(x).scale(2.0))
+  .observed(self, x => x.square())
 }
 
 ///|
@@ -59,7 +63,7 @@ pub fn Tensor::pow(self : Tensor, exponent : Double) -> Tensor {
 /// Natural exponential.
 pub fn Tensor::exp(self : Tensor) -> Tensor {
   let out = vec_exp(self)
-  out.with_parent(self, g => g.mul(out))
+  out.with_parent(self, g => g.mul(out)).observed(self, x => x.exp())
 }
 
 ///|
@@ -74,7 +78,7 @@ pub fn Tensor::expm1(self : Tensor) -> Tensor {
 /// Natural logarithm.
 pub fn Tensor::log(self : Tensor) -> Tensor {
   let x = self.detach()
-  vec_log(self).with_parent(self, g => g.div(x))
+  vec_log(self).with_parent(self, g => g.div(x)).observed(self, x => x.log())
 }
 
 ///|
@@ -88,7 +92,9 @@ pub fn Tensor::log1p(self : Tensor) -> Tensor {
 /// Nonnegative square root. Negative inputs yield NaN.
 pub fn Tensor::sqrt(self : Tensor) -> Tensor {
   let out = self.scalar_op(Root)
-  out.with_parent(self, g => g.div(out).scale(0.5))
+  out
+  .with_parent(self, g => g.div(out).scale(0.5))
+  .observed(self, x => x.sqrt())
 }
 
 ///|

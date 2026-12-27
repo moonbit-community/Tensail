@@ -78,6 +78,7 @@ pub fn Tensor::l2_norm(self : Tensor) -> Tensor {
 ///|
 /// Euclidean norm without building a graph, returned in double precision.
 pub fn Tensor::norm_value(self : Tensor) -> Double {
+  capture_barrier("host read during capture (norm_value)")
   // Even the square of the smallest Float32 subnormal and the sum of
   // Int.MAX_VALUE squared Float32 maxima fit in the Double exponent range.
   if self.is_contiguous() && self.buf is Singles(data) {
