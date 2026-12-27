@@ -13,12 +13,14 @@ fn measure_graph(
   let eager_steps = try! plan.metal(fuse=false)
   let fused = try! plan.metal()
   // Bench::keep retains the last result until the following iteration.
-  b.keep(try! fused.run(inputs))
-  b.keep(try! eager_steps.run(inputs))
+  for program in [fused, eager_steps] {
+    b.keep(try! program.run(inputs))
+    b.keep(try! program.run(inputs))
+  }
   let plain = plan.metal_summary(fuse=false)
   let opt = plan.metal_summary()
   println(
-    "\{name} steps \{plain.steps} -> \{opt.steps}, scratch bytes \{plain.scratch_bytes} -> \{opt.scratch_bytes}",
+    "\{name} steps \{plain.steps} -> \{opt.steps}, intermediate bytes \{plain.intermediate_bytes} -> \{opt.intermediate_bytes}, scratch bytes \{plain.scratch_bytes} -> \{opt.scratch_bytes}",
   )
   let start = @tensail.metal_metrics().unwrap()
   b.bench(name="\{name} resident unfused", () => {

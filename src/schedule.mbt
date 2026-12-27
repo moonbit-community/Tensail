@@ -220,22 +220,50 @@ fn Plan::schedule(self : Plan, fuse : Bool) -> Schedule {
       partials = partials.max(n)
       intermediate_size += n.to_int64()
     }
-    let slot = if returned[step.result] {
-      // A small escaping output should never pin an oversized scratch slot.
-      capacities.push(size)
+    let escapes = returned[step.result]
+    if escapes {
       output_count += 1
       output_size += size.to_int64()
-      capacities.length() - 1
     } else {
       intermediate_size += size.to_int64()
-      reserve_slot(free, capacities, size)
+    }
+    // A map reads only its own index. A terminal softmax keeps ownership
+    // of each column in the same thread across every pass. Neither needs
+    // the old contents after writing. Check last use across ALL aliases.
+    let op = self.nodes[step.root].op
+    let mut slot = -1
+    if op.is_map() || (op is Softmax(_) && step.root == step.result) {
+      for arg in step.args {
+        let owner = owners[arg]
+        if owner >= self.input_count &&
+          live[owner] == 1 &&
+          !returned[owner] &&
+          self.nodes[arg].shape == self.nodes[step.result].shape {
+          let candidate = slots[owner] - self.input_count
+          if !escapes || capacities[candidate] == size {
+            slot = candidate
+            break
+          }
+        }
+      }
+    }
+    if slot < 0 {
+      if escapes {
+        // A small escaping output must not pin an oversized scratch slot.
+        slot = capacities.length()
+        capacities.push(size)
+      } else {
+        slot = reserve_slot(free, capacities, size)
+      }
     }
     slots[step.result] = self.input_count + slot
-    // A destination is always disjoint from every source of the same step.
     for arg in step.args {
       let owner = owners[arg]
       live[owner] -= 1
-      if live[owner] == 0 && owner >= self.input_count && !returned[owner] {
+      if live[owner] == 0 &&
+        owner >= self.input_count &&
+        !returned[owner] &&
+        slots[owner] != slots[step.result] {
         free.push(slots[owner] - self.input_count)
       }
     }

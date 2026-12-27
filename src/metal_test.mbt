@@ -202,7 +202,9 @@ test "asynchronous jobs and early drops keep distinct leases through completion"
   }
   let after = @tensail.metal_metrics().unwrap()
   assert_eq(after.failed, baseline.failed)
-  assert_eq(after.reuses - before.reuses, 8L * 3L)
+  // Each replay only needs the two distinct outputs. The extra y aliases
+  // an existing output and each pointwise pair shares its destination.
+  assert_eq(after.reuses - before.reuses, 8L * 2L)
   assert_eq(after.allocations, before.allocations)
   assert_true(after.cached_bytes > 0L)
   @tensail.trim_metal_cache()
@@ -367,4 +369,47 @@ test "attention selects ordinary products for broadcast, long or reused scores" 
     ])
   }
   check_graph_gradients(g, [x], z)
+}
+
+///|
+test "private softmax can take over long rows but never an escaping reshape" {
+  let g = @tensail.Graph()
+  let x = g.input([2, 1])
+  let w = g.input([1, 4101])
+  let v = g.input([4101, 2])
+  let scores = x.matmul(w)
+  let prob = scores.scale(0.25).softmax()
+  let y = prob.matmul(v)
+  let p = g.compile([y])
+  let summary = p.metal_summary()
+  assert_eq(summary.scratch_bytes, 2L * 4101L * 4L)
+  assert_eq(summary.intermediate_bytes, 2L * summary.scratch_bytes)
+  let snapshot = scores.reshape([3, 2734])
+  let both = g.compile([snapshot, y, prob])
+  let snapshots = both.metal_summary()
+  assert_eq(snapshots.scratch_bytes, 0L)
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let data = @tensail.tensor([1, -2], [2, 1])
+  let weights = @tensail.generate(w.shape(), i => (i % 29 - 13).to_double() / 16)
+  let values = @tensail.generate(v.shape(), i => (i % 23 - 8).to_double() / 8)
+  let args = [data, weights, values]
+  compare_metal(p, args)
+  compare_metal(both, args)
+}
+
+///|
+test "a second argument may replace a temporary while live reshape aliases stay intact" {
+  let g = @tensail.Graph()
+  let a = g.input([23, 23])
+  let x = a.matmul(a)
+  let z = a.sub(x)
+  let f = z.reshape([529])
+  let out = f.relu().add(f).reshape([23, 23])
+  let p = g.compile([z, out, x.reshape([1, 529])])
+  let temp = g.compile([z])
+  assert_eq(temp.metal_summary().scratch_bytes, 0L)
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let input = @tensail.generate(a.shape(), i => (i % 7 - 3).to_double() * 0.25)
+  compare_metal(temp, [input])
+  compare_metal(p, [input])
 }

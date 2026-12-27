@@ -32,11 +32,11 @@ fn Step::row_shader(
   rows : Int32,
   width : Int32,
   body : (String, Int32) -> String,
+  overwrite? : Int32,
 ) -> Shader {
   let threads = if width <= 64 { 32 } else if width <= 256 { 64 } else { 256 }
   let input = plan.nodes[self.root].args[0]
-  let (head, params) = self.load_function(plan, input)
-  let args = metal_arguments(self.args.length())
+  let (head, params, args) = self.load_function(plan, input, overwrite?)
   let source =
     $|\{head}
     $|\{metal_collective(threads, false)}
@@ -101,8 +101,10 @@ fn Step::column_shader(
   stride : Int32,
   answer : String,
 ) -> Shader {
-  let (head, params) = self.load_function(plan, plan.nodes[self.result].args[0])
-  let args = metal_arguments(self.args.length())
+  let (head, params, args) = self.load_function(
+    plan,
+    plan.nodes[self.result].args[0],
+  )
   let tiles = (stride - 1) / 8 + 1
   let parts = self.partitions
   let source =
@@ -150,10 +152,11 @@ fn Step::softmax_shader(
   plan : Plan,
   size : Int32,
   log : Bool,
+  overwrite? : Int32,
 ) -> Shader {
   let shape = plan.nodes[self.result].shape
   let width = if shape.is_empty() { 1 } else { shape[shape.length() - 1] }
-  self.row_shader(plan, size / width, width, (params, threads) => {
+  self.row_shader(plan, size / width, width, overwrite?, (params, threads) => {
     let (storage, value) = row_storage(width, threads)
     let (save, normalizer, answer) = if log {
       ("shifted", "log(total)", "\{value} - normalizer")

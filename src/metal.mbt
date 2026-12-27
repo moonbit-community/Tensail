@@ -242,11 +242,13 @@ pub fn Plan::metal(
     }
     let slots = step.args.map(id => schedule.slots[id])
     let dest = schedule.slots[step.result]
+    let overwrite = slots.search(dest)
     let shader = match node.op {
       Input | Reshape => abort("non-executable step in Metal schedule")
-      Fill(_) | Expand | Map(_) | Zip(_) => step.map_shader(self, size)
+      Fill(_) | Expand | Map(_) | Zip(_) =>
+        step.map_shader(self, size, overwrite?)
       Sum(axis~, mean~, ..) => step.sum_shader(self, size, axis, mean)
-      Softmax(log~) => step.softmax_shader(self, size, log)
+      Softmax(log~) => step.softmax_shader(self, size, log, overwrite?)
       NormGrad(suffix~, eps~, center~) =>
         step.norm_shader(
           self,
@@ -289,7 +291,9 @@ pub fn Plan::metal(
       append_shader(shader, slots)
       append_shader(step.merge_shader(self, size), [schedule.partial_slot, dest])
     } else {
-      slots.push(dest)
+      if overwrite is None {
+        slots.push(dest)
+      }
       append_shader(shader, slots)
     }
   }

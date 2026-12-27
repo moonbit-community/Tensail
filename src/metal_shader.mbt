@@ -68,9 +68,14 @@ fn metal_index(
 }
 
 ///|
-fn metal_arguments(n : Int32) -> String {
+/// When a step takes over its last input, bind that buffer once as read/write.
+/// Never pass aliased device pointers to separate kernel arguments.
+fn metal_arguments(n : Int32, overwrite? : Int32) -> String {
   let args = Array::makei(n, i => "device const float *a\{i} [[buffer(\{i})]]")
-  args.push("device float *out [[buffer(\{n})]]")
+  match overwrite {
+    Some(i) => args[i] = "device float *out [[buffer(\{i})]]"
+    None => args.push("device float *out [[buffer(\{n})]]")
+  }
   args.join(", ")
 }
 
@@ -81,11 +86,18 @@ fn Step::load_function(
   self : Step,
   plan : Plan,
   target : Int32,
-) -> (String, String) {
+  overwrite? : Int32,
+) -> (String, String, String) {
   let ndim = self.args.length()
   let params = Array::makei(ndim, i => "device const float *a\{i}")
   let formal = if params.is_empty() { "" } else { ", " + params.join(", ") }
-  let actuals = Array::makei(ndim, i => ", a\{i}").join("")
+  let actuals = Array::makei(ndim, i => {
+    if Some(i) == overwrite {
+      ", out"
+    } else {
+      ", a\{i}"
+    }
+  }).join("")
   let domain = plan.nodes[target].shape
   let names : Map[Int32, String] = Map([])
   let lines = [
@@ -138,13 +150,17 @@ fn Step::load_function(
     self.result
   }
   lines.push("return \{names[last]};\n}\n")
-  (lines.join("\n"), actuals)
+  (lines.join("\n"), actuals, metal_arguments(ndim, overwrite?))
 }
 
 ///|
-fn Step::map_shader(self : Step, plan : Plan, size : Int32) -> Shader {
-  let (head, params) = self.load_function(plan, self.result)
-  let args = metal_arguments(self.args.length())
+fn Step::map_shader(
+  self : Step,
+  plan : Plan,
+  size : Int32,
+  overwrite? : Int32,
+) -> Shader {
+  let (head, params, args) = self.load_function(plan, self.result, overwrite?)
   let source =
     $|\{head}
     $|kernel void tensail(\{args}, uint i [[thread_position_in_grid]]) {

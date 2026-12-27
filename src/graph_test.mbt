@@ -118,7 +118,8 @@ test "only private pointwise values fuse, including internal fanout" {
   let plain = plan.metal_summary(fuse=false)
   assert_eq(plain.steps, 5)
   assert_eq(plain.intermediate_bytes, 4096L)
-  assert_eq(plain.scratch_slots, 3)
+  // Even without fusion, the last user can replace a private operand.
+  assert_eq(plain.scratch_slots, 1)
   let paired = graph.compile([y, a, a]).metal_summary()
   assert_eq(paired.steps, 2)
   assert_eq(paired.scratch_bytes, 0L)
