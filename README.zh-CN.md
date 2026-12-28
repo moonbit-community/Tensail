@@ -54,6 +54,22 @@ fn main {
 
 升级时，穷举 `DType` 的代码需要补上 `F16` 和 `BF16`，穷举 `TensorError` 的代码需要处理 `CaptureError`。默认存储精度仍为 `F32`。
 
+## 在 Apple GPU 上训练
+
+加载 [macOS Metal 插件](docs/backends.md)后，用
+[`optimizer.metal`](src/optim/README.mbt.md#resident-metal-training) 捕获标量损失函数。
+每个批次用一条命令缓冲区完成前向、反向、全局梯度裁剪以及 SGD、Adam 或 AdamW 更新。
+参数和优化器状态保留在设备上。在主机评估或保存检查点之前调用 `trainer.sync()`。
+
+按[插件构建步骤](docs/backends.md#optional-metal-on-macos)编译一次后，在仓库根目录运行以下命令。示例在 Metal 上训练 150 步，同步后应预测出 `[0, 1, 1, 0]`。
+
+```sh
+TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
+  moon run src/examples/xor --target native --release -- --metal
+```
+
+[手写数字分类](docs/metal-training.zh-CN.md#手写数字分类与中途恢复)展示如何保留尾批、从检查点恢复训练并直接用设备权重评估。[Metal 训练设计与 M4 实测](docs/metal-training.zh-CN.md)介绍混合精度、溢出跳步和回滚，以及与 MLX 和 PyTorch MPS 的逐步数值对照。
+
 ## 先跑一次完整训练
 
 安装近期的 [MoonBit 工具链](https://www.moonbitlang.com/download/)，本地开发验证使用 1.0 RC3。默认目标为 Native。

@@ -121,7 +121,7 @@ operators. Buffer reuse and compound operations such as Softmax remain active.
 | `allocations`, `reuses`, `cached_bytes` | Process-wide buffer allocations, pool hits and currently idle capacity, shared with eager GEMM |
 | `uploaded_bytes`, `downloaded_bytes`, `submissions`, `completed`, `failed`, `steps` | Graph-only transfer and command counters. Take deltas around the workload and wait for all jobs |
 
-The idle pool stores up to 48 buffers and 256 MiB in total. Reuse selects the
+The idle pool stores up to 256 buffers and 256 MiB in total. Reuse selects the
 smallest fit within 25% slack. Idle contents are
 [purgeable](https://developer.apple.com/documentation/metal/reducing-the-memory-footprint-of-metal-apps).
 `@tensail.trim_metal_cache()` releases idle buffers, leaving user-held and
@@ -170,6 +170,27 @@ device and whether packing happens in every submission.
 This is framework-level tracing. The Metal runtime encodes a fresh command
 buffer on each nonempty submission. CUDA execution and hardware CUDA Graph
 capture have not been implemented.
+
+### Resident training
+
+See the [classifier example](../src/optim/README.mbt.md#resident-metal-training)
+and [implementation notes and measurements](metal-training.zh-CN.md).
+`Optimizer::metal` requires the graph extension. Start with Float32
+parameters and Float32 data. Autocast optionally narrows forward and backward
+matrix operands. The learning rate, scale, clipping and optimizer state do
+not require transfers of weight or gradient arrays between steps.
+
+`MetalTrainer::run` submits one command per batch and reads a single 32-byte
+report at the end. It checks every command, including earlier commands in
+the same run. A hard error leaves the previous session state intact.
+Warm the shape cache and upload the data before measuring transfer counters.
+An explicit `sync()` publishes the weights and slots to the host optimizer.
+Program capture, compilation and driver work still use the CPU.
+
+```sh
+TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
+  moon bench src/optim/metal_bench_test.mbt --target native --release
+```
 
 ### Verification
 

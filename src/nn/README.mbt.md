@@ -111,3 +111,8 @@ the current capture subset. Execute those sections eagerly.
 plugin, eligible weights upload directly in the requested compact format.
 Repeated calls reuse the immutable copies until a parameter changes,
 the required input format changes or `clear_cache()` is called.
+
+For training on Metal, [capture the entire scalar objective](../optim/README.mbt.md#resident-metal-training)
+with `optimizer.metal` and call `model.forward(input, Train)` inside the
+closure. This includes gradient generation and optimizer updates in the
+same device program.

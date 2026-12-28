@@ -2,6 +2,8 @@
 
 调研和实现日期为 2026-12-27。下面的源码链接固定到读过的提交。Tensail 本轮在 Native、JS、Wasm、Wasm GC 上实现主机执行，在 Apple M4 上验证 Metal 执行。另用隔离的 MoonBit Nightly 工具链运行实验性的 LLVM 目标。CUDA 部分是后续接入设计，当前代码不加载 NVIDIA 驱动，也没有 RTX 性能结论。
 
+需要在设备上同时更新权重、优化器状态和损失缩放值时，参见[常驻 Metal 训练](metal-training.zh-CN.md)。
+
 ## 先区分三种复用
 
 | 层次 | 需要保持的条件 | 可以变的部分 | Tensail 对应实现 |

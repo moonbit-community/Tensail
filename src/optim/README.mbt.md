@@ -85,3 +85,79 @@ produced it and finish the step before rebinding. Use `scaled=true` only
 when the current scale was supplied to the VJP. Gradients are unscaled
 before norm measurement and clipping. The ordinary `step` API continues
 to require current leaf identities and rejects nonfinite input.
+
+## Resident Metal training
+
+Build and load the [optional macOS plugin](../../docs/backends.md).
+Start with Float32 parameters. The optimizer binds their current leaves by
+identity, including shared weights. Capture a scalar loss that reads those
+leaves inside the callback. Each input in the shape contract corresponds to
+one data tensor. Pass `autocast=F16` or `autocast=BF16` to narrow matrix
+operands in both directions, keeping master weights and moments in Float32.
+Nonzero optimizer coefficients and the initial loss scale must round to
+normal Float32 values. Metal can flush subnormal inputs and results to zero.
+
+```mbt check
+///|
+test "train a classifier without moving gradients back to the host" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let rng = @tensail.generator(42UL)
+  let model = @nn.Sequential([
+    @nn.Linear(2, 8, rng~),
+    @nn.Tanh,
+    @nn.Linear(8, 2, rng~),
+  ])
+  let opt = @optim.adamw(model.parameters(), lr=0.05)
+  opt.enable_loss_scaling(initial=128)
+  let trainer = opt.metal(
+    [[Symbol("B"), Fixed(2)], [Symbol("B"), Fixed(2)]],
+    xs => @nn.cross_entropy_probs(model.forward(xs[0], Train), xs[1]),
+    max_norm=1.0,
+    autocast=F16,
+  )
+  let x = @tensail.tensor([0, 0, 0, 1, 1, 0, 1, 1], [4, 2])
+  let labels = @tensail.indices([0, 1, 1, 0], [4])
+  let batch = [x.to_metal(), labels.one_hot(2).to_metal()]
+  let first = trainer.step(batch)
+  let last = trainer.run(Array::make(99, batch))
+  assert_true(last.loss < first.loss * 0.1)
+  assert_eq(trainer.step_count(), 100)
+  // Evaluate the latest device weights before publishing the host model.
+  let eval = @nn.compile(model, [Symbol("B"), Fixed(2)])
+  let predict = eval.prepare(x).metal()
+  let scores = predict.run([batch[0]] + trainer.parameters())[0]
+  assert_eq(scores.download().argmax(axis=-1).to_array(), labels.to_array())
+  trainer.sync()
+  assert_eq(opt.step_count(), 100)
+  let logits = model.forward(x, Eval)
+  assert_eq(logits.argmax(axis=-1).to_array(), labels.to_array())
+  let checkpoint = opt.checkpoint()
+  assert_true(checkpoint.length() > 0)
+}
+```
+
+- The callback runs once per new shape on host samples. Use pure tensor
+  operations and branch only on shapes. Keep the network structure fixed.
+  A missing parameter gradient is an error. For classification, prepare
+  one-hot targets before capture or pass dense target probabilities.
+  `mse_loss`, `l1_loss`, `huber_loss` and `binary_cross_entropy_with_logits`
+  also support capture. Nonzero training dropout, host indexing and
+  arbitrary callbacks are outside the captured subset.
+- `step(batch)` runs once. `run(batches)` accepts a nonempty group, possibly
+  with different batch sizes. It queues one command buffer per batch and
+  reads a single 32-byte report at the end. Both return the last batch's
+  loss **before** its update. Each successful update increments
+  `trainer.step_count()`. If scaled gradients overflow, only that batch is
+  skipped and the GPU adjusts the scale. `update` is `None` when the last
+  batch was skipped. Other errors roll back the entire call.
+- Use `trainer.parameters()` to obtain device snapshots for another plan.
+  The example passes them to a Float32 evaluation plan with the same
+  parameter order as the optimizer. Only the class scores are downloaded.
+  Use `trainer.stats()` to inspect the shape cache. A learning rate change
+  via `opt.set_learning_rate(...)` takes effect at the next call.
+- Call **`trainer.sync()` before host evaluation or checkpointing**. It
+  publishes weights, moments, the scaler and step count to the original
+  objects. Until then the host optimizer and model retain the previous
+  snapshot. A host update, external parameter assignment or scaler change
+  invalidates the session. After restoring a checkpoint, call `metal` on
+  the restored optimizer to start a new session.

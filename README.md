@@ -63,6 +63,30 @@ shows a cached forward and backward with dynamic loss scaling.
 
 [Capture, precision and CUDA source study (中文)](docs/execution.zh-CN.md) · [Performance measurements (中文)](docs/precision-benchmarks.zh-CN.md)
 
+## Train on Apple GPUs
+
+With the [macOS Metal plugin](docs/backends.md), use
+[`optimizer.metal`](src/optim/README.mbt.md#resident-metal-training)
+to capture a scalar loss over a deterministic model. Each batch runs the
+forward pass, backward pass, global norm clipping and SGD, Adam or AdamW
+update in one command buffer. Parameters and optimizer state stay on the
+device. Call `trainer.sync()` before host evaluation or checkpointing.
+
+After [building the plugin](docs/backends.md#optional-metal-on-macos), run
+150 training steps on Metal. The synced classifier predicts `[0, 1, 1, 0]`.
+
+```sh
+TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
+  moon run src/examples/xor --target native --release -- --metal
+```
+
+The [handwritten digits example](src/examples/digits/main.mbt) trains on
+[UCI data](https://doi.org/10.24432/C50P49) with a smaller final batch and
+resumes from a checkpoint. See the [data and run commands](docs/metal-training.zh-CN.md#手写数字分类与中途恢复).
+The [design and M4 measurements (中文)](docs/metal-training.zh-CN.md)
+cover dynamic batches, mixed precision, overflow recovery and comparisons
+with MLX and PyTorch MPS.
+
 ## Run a training example
 
 Use a recent [MoonBit toolchain](https://www.moonbitlang.com/download/).
