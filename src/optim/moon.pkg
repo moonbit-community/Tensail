@@ -6,3 +6,8 @@ import {
   "moonbitlang/core/math",
   "moonbitlang/core/int",
 }
+
+#cfg(target="native")
+import {
+  "moonbitlang/core/bench",
+} for "test"
