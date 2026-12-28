@@ -259,6 +259,44 @@ test "GPU clipping is stable across chunks, small gradients, empty slots and lar
 }
 
 ///|
+test "grouped AdamW preserves optimizer order across partial tiles and empty parameters" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let sizes = [257, 1, 1025, 31, 0, 32, 3, 513, 9]
+  let params = sizes.map(n => @nn.Parameter(@tensail.ones([n])))
+  let cpu = @optim.adamw(params, lr=0.02)
+  cpu.enable_loss_scaling(initial=64, growth_interval=3)
+  fn loss(
+    ps : Array[@nn.Parameter],
+    x : @tensail.Tensor,
+  ) -> @tensail.Tensor raise @tensail.TensorError {
+    let mut y = @tensail.scalar(0)
+    for i, p in ps {
+      y = y.add(p.value().square().sum().scale((i + 1).to_double()))
+    }
+    y.mul(x.mean())
+  }
+  // Start the session with nonzero moments and a partially filled scaler.
+  ignore(cpu.backward_step(loss(params, @tensail.scalar(1)), max_norm=1))
+  let other = sizes.map(n => @nn.Parameter(@tensail.zeros([n])))
+  let opt = @optim.restore(other, cpu.checkpoint())
+  let trainer = opt.metal([[Symbol("n")]], xs => loss(other, xs[0]), max_norm=1)
+  let batches = []
+  for n in [3, 7, 33, 7, 3, 33, 7] {
+    let x = @tensail.full([n], if n == 7 { -2.0 } else { 0.5 })
+    ignore(cpu.backward_step(loss(params, x), max_norm=1))
+    batches.push([x.to_metal()])
+  }
+  ignore(trainer.run(batches))
+  trainer.sync()
+  let expected = @safetensors.decode(cpu.checkpoint())
+  let actual = @safetensors.decode(opt.checkpoint())
+  assert_eq(actual.metadata, expected.metadata)
+  for name, value in expected.tensors {
+    close(actual.tensors[name], value.to_array(), tol=3.0e-6)
+  }
+}
+
+///|
 test "nonfinite candidates, invalid data and late shape errors roll back a whole Metal run" {
   guard @tensail.metal_metrics() is Some(_) else { return }
   let p = @nn.Parameter(@tensail.scalar(0))

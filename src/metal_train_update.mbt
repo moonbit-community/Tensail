@@ -141,17 +141,19 @@ fn MetalRule::control_shader(
 /// every slot unchanged so the next queued step sees the last valid state.
 fn MetalRule::update_shader(
   self : MetalRule,
-  size : Int32,
+  sizes : Array[Int32],
   decay : Double,
 ) -> Shader {
-  let mut bindings = ""
+  let pointers = [("weight", false), ("grad", false), ("result", true)]
   let mut skip = ""
   let mut check = "!isfinite(next)"
   for i in 0..<self.moments() {
-    bindings += "device const float *m\{i} [[buffer(\{5+2*i})]], device float *n\{i} [[buffer(\{6+2*i})]], "
+    pointers.push(("m\{i}", false))
+    pointers.push(("n\{i}", true))
     skip += "n\{i}[i] = m\{i}[i]; "
     check += " || !isfinite(n\{i}[i])"
   }
+  let (args, select, groups) = parameter_grid(sizes, 256, 3, pointers)
   let d = metal_literal(decay)
   let update = match self {
     Momentum(momentum~, nesterov~) => {
@@ -188,12 +190,12 @@ fn MetalRule::update_shader(
   let source =
     $|\{METAL_PRELUDE}
     $|\{TRAIN_CONTROL}
-    $|kernel void tensail(device const float *weight [[buffer(0)]],
-    $|    device const float *grad [[buffer(1)]], device const float &scale [[buffer(2)]],
-    $|    device Control &c [[buffer(3)]], device float *result [[buffer(4)]],
-    $|    \{bindings}device const float &lr [[buffer(\{5+2*self.moments()})]],
-    $|    uint i [[thread_position_in_grid]]) {
-    $|    if (i >= \{size}u) return;
+    $|kernel void tensail(device const float &scale [[buffer(0)]],
+    $|    device Control &c [[buffer(1)]], device const float &lr [[buffer(2)]],
+    $|    \{args}uint group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]]) {
+    $|    \{select}
+    $|    uint i = local_group * 256u + tid;
+    $|    if (i >= size) return;
     $|    float w = weight[i];
     $|    if (!isfinite(c.peak)) {
     $|        result[i] = w;
@@ -205,5 +207,5 @@ fn MetalRule::update_shader(
     $|    result[i] = next;
     $|    if (\{check}) atomic_fetch_or_explicit(&c.errors, \{TRAIN_BAD_UPDATE}u, memory_order_relaxed);
     $|}
-  { source, groups: (size - 1) / 256 + 1, threads: 256, }
+  { source, groups, threads: 256, }
 }

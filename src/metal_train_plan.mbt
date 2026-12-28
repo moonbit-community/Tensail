@@ -40,19 +40,35 @@ fn Specialization::training(
   let control = rate + 1
   let next = control + 1
   let mut chunks = 0
-  for i in 0..<n {
-    let size = product(self.plan.nodes[config.batch + i].shape)
-    if size > 0 {
-      append(gradient_norm_shader(size, chunks), [
-        graph.outputs[i + 1],
-        seed,
-        parts,
-      ])
-      guard norm_chunks(size) <= @int.MAX_VALUE / 2 - chunks else {
-        raise ShapeError("gradient reduction workspace is too large")
+  let updates = []
+  for start = 0; start < n; start = start + UPDATE_GROUP {
+    let sizes = []
+    let norm = [seed, parts]
+    let args = [seed, control, rate]
+    for i in start..<(start + UPDATE_GROUP).min(n) {
+      let index = config.batch + i
+      let size = product(self.plan.nodes[index].shape)
+      if size == 0 {
+        continue
       }
-      chunks += norm_chunks(size)
+      sizes.push(size)
+      norm.push(graph.outputs[i + 1])
+      args.append([index, graph.outputs[i + 1], next + i])
+      for j in 0..<config.rule.moments() {
+        args.push(moments + j * n + i)
+        args.push(next + (j + 1) * n + i)
+      }
     }
+    if sizes.is_empty() {
+      continue
+    }
+    let measure = gradient_norm_shader(sizes, chunks)
+    guard measure.groups <= @int.MAX_VALUE / 2 - chunks else {
+      raise ShapeError("gradient reduction workspace is too large")
+    }
+    chunks += measure.groups
+    append(measure, norm)
+    updates.push((sizes, args))
   }
   append(config.rule.control_shader(chunks, config.interval, config.limit), [
     parts,
@@ -61,18 +77,8 @@ fn Specialization::training(
     rate,
     control,
   ])
-  for i in 0..<n {
-    let index = config.batch + i
-    let size = product(self.plan.nodes[index].shape)
-    if size > 0 {
-      let args = [index, graph.outputs[i + 1], seed, control, next + i]
-      for j in 0..<config.rule.moments() {
-        args.push(moments + j * n + i)
-        args.push(next + (j + 1) * n + i)
-      }
-      args.push(rate)
-      append(config.rule.update_shader(size, config.decay), args)
-    }
+  for (sizes, args) in updates {
+    append(config.rule.update_shader(sizes, config.decay), args)
   }
   let executable = {
     kernels: FixedArray::from_array(kernels),

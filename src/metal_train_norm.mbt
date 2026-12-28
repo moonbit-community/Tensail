@@ -5,31 +5,26 @@
 const NORM_CHUNK : Int32 = 1024
 
 ///|
-fn norm_chunks(n : Int32) -> Int32 {
-  if n == 0 {
-    0
-  } else {
-    (n - 1) / NORM_CHUNK + 1
-  }
-}
-
-///|
-fn gradient_norm_shader(size : Int32, offset : Int32) -> Shader {
+fn gradient_norm_shader(sizes : Array[Int32], offset : Int32) -> Shader {
   let threads = 256
   let items = NORM_CHUNK / threads
+  let (args, select, groups) = parameter_grid(sizes, NORM_CHUNK, 2, [
+    ("grad", false),
+  ])
   let source =
     $|\{METAL_PRELUDE}
     $|\{metal_collective(threads, true)}
     $|\{metal_collective(threads, false)}
-    $|kernel void tensail(device const float *grad [[buffer(0)]],
-    $|    device const float &scale [[buffer(1)]], device float2 *out [[buffer(2)]],
+    $|kernel void tensail(device const float &scale [[buffer(0)]],
+    $|    device float2 *out [[buffer(1)]], \{args}
     $|    uint group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
     $|    uint lanes [[threads_per_simdgroup]]) {
     $|    threadgroup float partial[\{threads}];
+    $|    \{select}
     $|    float values[\{items}], peak = 0;
     $|    for (uint j = 0; j < \{items}u; ++j) {
-    $|        uint i = group * \{NORM_CHUNK}u + j * \{threads}u + tid;
-    $|        float g = i < \{size}u ? grad[i] / scale : 0;
+    $|        uint i = local_group * \{NORM_CHUNK}u + j * \{threads}u + tid;
+    $|        float g = i < size ? grad[i] / scale : 0;
     $|        values[j] = g;
     $|        peak = isfinite(g) ? max(peak, abs(g)) : INFINITY;
     $|    }
@@ -44,5 +39,5 @@ fn gradient_norm_shader(size : Int32, offset : Int32) -> Shader {
     $|    float total = block_sum(squares, tid, lanes, partial);
     $|    if (tid == 0) out[\{offset}u + group] = float2(peak, total);
     $|}
-  { source, groups: norm_chunks(size), threads, }
+  { source, groups, threads, }
 }

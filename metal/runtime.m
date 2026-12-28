@@ -19,7 +19,9 @@ int32_t tensail_metal_available_v1(void) {
 
 // Cache only idle resources. The system may discard their contents. A
 // published value is either uploaded in full or written by a completed step.
-enum { MaxIdle = 48, MaxIdleBytes = 256 * 1024 * 1024 };
+// A training step can use hundreds of small weights, moments and gradients
+// long before hitting the byte limit.
+enum { MaxIdle = 256, MaxIdleBytes = 256 * 1024 * 1024 };
 static id<MTLBuffer> idle[MaxIdle];
 static NSUInteger count;
 static TensailMetalMetrics stats;
