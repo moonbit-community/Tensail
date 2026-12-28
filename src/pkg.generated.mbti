@@ -47,6 +47,8 @@ pub fn metal_metrics() -> MetalMetrics?
 
 pub fn metal_stats() -> MetalStats?
 
+pub fn metal_training(ArrayView[Array[Dim]], (Array[Tensor]) -> Tensor raise TensorError, () -> Array[Tensor], Array[Tensor], MetalRule, lr~ : Double, decay~ : Double, step~ : Int32, scale~ : Double, good~ : Int32, interval~ : Int32, limit? : Double, autocast? : DType, capacity~ : Int32) -> MetalTraining raise TensorError
+
 pub fn ones(ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
 pub fn rand(ArrayView[Int32], low? : Double, high? : Double, rng? : @random.Rand, dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
@@ -214,6 +216,11 @@ pub fn MetalPlan::run(Self, ArrayView[MetalTensor]) -> Array[MetalTensor] raise 
 pub fn MetalPlan::submit(Self, ArrayView[MetalTensor]) -> MetalJob raise TensorError
 pub fn MetalPlan::summary(Self) -> MetalSummary
 
+pub(all) enum MetalRule {
+  Momentum(momentum~ : Double, nesterov~ : Bool)
+  Adaptive(beta1~ : Double, beta2~ : Double, eps~ : Double, decoupled~ : Bool)
+}
+
 #derive(Eq, @debug.Debug)
 pub struct MetalStats {
   min_dim : Int32
@@ -234,6 +241,11 @@ type MetalTensor
 pub fn MetalTensor::download(Self) -> Tensor raise TensorError
 pub fn MetalTensor::dtype(Self) -> DType
 pub fn MetalTensor::shape(Self) -> Array[Int32]
+
+type MetalTraining
+pub fn MetalTraining::run(Self, ArrayView[Array[MetalTensor]], lr~ : Double) -> TrainingReport raise TensorError
+pub fn MetalTraining::stats(Self) -> CacheStats
+pub fn MetalTraining::values(Self) -> Array[MetalTensor]
 
 type Plan
 pub fn Plan::autocast(Self, DType) -> Self raise TensorError
@@ -371,6 +383,15 @@ pub fn Tensor::unsqueeze(Self, Int32) -> Self raise TensorError
 pub fn Tensor::variance(Self, axis? : Int32, correction? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::view(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::write_bytes_le(Self, FixedArray[Byte], offset? : Int32) -> Unit raise TensorError
+
+pub struct TrainingReport {
+  step : Int32
+  good : Int32
+  scale : Double
+  loss : Double
+  norm : Double
+  clip : Double
+}
 
 // Type aliases
 

@@ -19,12 +19,27 @@ pub fn sgd(ArrayView[@nn.Parameter], lr~ : Double, momentum? : Double, nesterov?
 // Errors
 
 // Types and methods
+pub struct MetalStep {
+  loss : Double
+  update : StepStats?
+}
+
+type MetalTrainer
+pub fn MetalTrainer::loss_scale(Self) -> Double?
+pub fn MetalTrainer::parameters(Self) -> Array[@tensail.MetalTensor]
+pub fn MetalTrainer::run(Self, ArrayView[Array[@tensail.MetalTensor]]) -> MetalStep raise @tensail.TensorError
+pub fn MetalTrainer::stats(Self) -> @tensail.CacheStats
+pub fn MetalTrainer::step(Self, ArrayView[@tensail.MetalTensor]) -> MetalStep raise @tensail.TensorError
+pub fn MetalTrainer::step_count(Self) -> Int32
+pub fn MetalTrainer::sync(Self) -> Unit raise @tensail.TensorError
+
 type Optimizer
 pub fn Optimizer::backward_step(Self, @tensail.Tensor, max_norm? : Double) -> StepStats? raise @tensail.TensorError
 pub fn Optimizer::checkpoint(Self) -> Bytes raise @safetensors.FormatError
 pub fn Optimizer::enable_loss_scaling(Self, initial? : Double, growth_interval? : Int32) -> Unit raise @tensail.TensorError
 pub fn Optimizer::learning_rate(Self) -> Double
 pub fn Optimizer::loss_scale(Self) -> Double?
+pub fn Optimizer::metal(Self, ArrayView[Array[@tensail.Dim]], (Array[@tensail.Tensor]) -> @tensail.Tensor raise @tensail.TensorError, autocast? : @tensail.DType, max_norm? : Double, capacity? : Int32) -> MetalTrainer raise @tensail.TensorError
 pub fn Optimizer::set_learning_rate(Self, Double) -> Unit raise @tensail.TensorError
 pub fn Optimizer::step(Self, @tensail.Gradients, max_norm? : Double) -> StepStats raise @tensail.TensorError
 pub fn Optimizer::step_count(Self) -> Int32

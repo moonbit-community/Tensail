@@ -45,6 +45,7 @@ fn Optimizer::publish(
 }
 
 ///|
+#derive(Eq)
 priv struct Scaling {
   value : Double
   interval : Int32

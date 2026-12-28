@@ -12,6 +12,13 @@ fn regularize(
 }
 
 ///|
+fn check_limit(max_norm : Double?) -> Unit raise TensorError {
+  if max_norm is Some(limit) && !(limit >= 0.0 && limit.is_finite()) {
+    raise @tensail.InvalidArgument("invalid maximum norm")
+  }
+}
+
+///|
 /// Apply one step. All parameters must have gradients from their current
 /// leaf. Missing, stale or nonfinite gradients leave the whole group unchanged.
 pub fn Optimizer::step(
@@ -40,9 +47,7 @@ pub fn Optimizer::step_tensors(
   guard self.params.length() == grads.length() else {
     raise @tensail.GradientError("wrong number of gradients")
   }
-  if max_norm is Some(limit) && !(limit >= 0.0 && limit.is_finite()) {
-    raise @tensail.InvalidArgument("invalid maximum norm")
-  }
+  check_limit(max_norm)
   let scaling = if scaled {
     guard self.scaling is Some(state) else {
       raise @tensail.InvalidArgument(

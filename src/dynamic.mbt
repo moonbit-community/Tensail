@@ -21,7 +21,13 @@ pub struct CacheStats {
 ///|
 priv struct Specialization {
   plan : Plan
-  mut metal : MetalPlan?
+  mut device : DevicePlan?
+}
+
+///|
+priv enum DevicePlan {
+  Replay(MetalPlan)
+  Train(TrainingPlan)
 }
 
 ///|
@@ -207,7 +213,7 @@ fn DynamicPlan::lookup(
   let plan = (self.build)(shapes.to_owned(), samples)
   plan.check_precision(samples)
   // Publish only after shape inference, tracing and input validation succeed.
-  let entry = { plan, metal: None, }
+  let entry = { plan, device: None, }
   self.misses += 1L
   if self.entries.length() == self.capacity {
     ignore(self.entries.remove(0))
@@ -258,10 +264,11 @@ pub fn DynamicPlan::metal(
   compact~ : ArrayView[Int32] = [],
 ) -> MetalPlan raise TensorError {
   let entry = self.lookup(shapes)
-  if entry.metal is Some(executable) && executable.requested[:] == compact {
+  if entry.device is Some(Replay(executable)) &&
+    executable.requested[:] == compact {
     return executable
   }
   let executable = entry.plan.metal(compact~)
-  entry.metal = Some(executable)
+  entry.device = Some(Replay(executable))
   executable
 }
