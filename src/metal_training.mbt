@@ -205,6 +205,13 @@ pub fn MetalTraining::run(
     self.lr = lr
   }
   let pending = []
+  // A later shape or submission can fail after earlier work was queued.
+  // Drain those leases before a retry without masking the original error.
+  defer (for cmd in pending {
+    self.driver.finish(cmd) catch {
+      _ => ()
+    }
+  })
   let scratch = []
   let destinations = []
   let mut candidate = self.state
@@ -233,8 +240,8 @@ pub fn MetalTraining::run(
     candidate = next
     pending.push(cmd)
   }
-  for cmd in pending {
-    self.driver.finish(cmd)
+  while !pending.is_empty() {
+    self.driver.finish(pending.remove(0))
   }
   let report = read_report(self.driver, candidate.control)
   self.state = candidate

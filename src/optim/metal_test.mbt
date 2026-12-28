@@ -313,7 +313,15 @@ test "nonfinite candidates, invalid data and late shape errors roll back a whole
   // With a finite objective and a finite gradient the second moment can
   // still overflow. The first parameter must not be advanced either.
   for invalid in [huge, nan, bad_shape] {
-    assert_true(rejected(() => trainer.run([good, invalid, good])))
+    let start = @tensail.metal_metrics().unwrap()
+    assert_true(
+      rejected(() => trainer.run([good, good, invalid, good, good, good])),
+    )
+    let end = @tensail.metal_metrics().unwrap()
+    assert_eq(
+      end.completed - start.completed,
+      end.submissions - start.submissions,
+    )
     assert_eq(trainer.step_count(), 1)
     trainer.sync()
     assert_eq(opt.checkpoint(), before)
