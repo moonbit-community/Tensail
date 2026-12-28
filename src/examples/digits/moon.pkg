@@ -7,6 +7,6 @@ import {
   "moonbitlang/core/string",
 }
 
-supported_targets = "-all+native"
+supported_targets = "-all+native+llvm"
 
 pkgtype(kind: "executable")
