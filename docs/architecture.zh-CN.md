@@ -80,9 +80,9 @@ PyTorch 的 [TensorImpl](https://github.com/pytorch/pytorch/blob/46732ab04d80d52
 ### 复合算子如何使用同一套原语
 
 - [einsum](../src/einsum.mbt) 解析显式和隐式输出、重复下标与省略号。重复标签先取对角线。参数顺序从左到右，每步尽早归约最后一次使用的标签，再把剩余维度分成批次、左输出、收缩、右输出四组，交给[矩阵乘法](../src/contraction.mbt)。思路来自 [PyTorch sumproduct_pair](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/native/Linear.cpp#L167-L268)。多输入表达式没有全局路径搜索，书写顺序可能显著影响峰值内存。
-- [卷积](../src/convolution.mbt) 对 NCHW 使用 unfold、分组批量矩阵乘法和 reshape，转置卷积用 fold 累加重叠位置。1×1、无填充、步长为 1 的情况直接 reshape。类似 [PyTorch CPU 卷积](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/native/ConvolutionMM2d.cpp#L29-L76)，列展开便于共享 GEMM，但大核会放大工作区。池化直接扫描窗口。
+- [主机卷积](../src/convolution.mbt) 对 NCHW 使用 unfold、分组批量矩阵乘法和 reshape，转置卷积用 fold 累加重叠位置。1×1、无填充、步长为 1 的情况直接 reshape。类似 [PyTorch CPU 卷积](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/native/ConvolutionMM2d.cpp#L29-L76)，列展开便于共享 GEMM，但大核会放大工作区。池化直接扫描窗口。
 - [注意力](../src/nn/attention.mbt) 依次计算缩放点积、掩码、归一化、训练期 dropout 和值向量乘法。[PyTorch 数学路径](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/native/transformers/attention.cpp#L995-L1036) 和 [安全 softmax](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/native/transformers/attention.cpp#L770-L790) 给出了对照。普通 softmax 的全负无穷行可产生 NaN。`masked_softmax` 约定 true 表示允许，全遮蔽行返回零且不回传梯度。当前注意力显式保存分数，空间开销随序列长度平方增长。
-- [topk 与排序](../src/order.mbt) 按行维护最多 k 个源坐标，堆顶保留入选值中最差的一个，结果统一通过 gather 取值。与 [PyTorch 的部分排序与选择分支](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/native/TopKImpl.h#L26-L76) 相比，这里只有一条 O(n log(k+1)) 路径，易于约定同分时按源位置排序。前缀和沿单轴累加，反向等价于后缀和。
+- [主机 topk 与排序](../src/order.mbt) 按行维护最多 k 个源坐标，堆顶保留入选值中最差的一个，结果统一通过 gather 取值。与 [PyTorch 的部分排序与选择分支](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/aten/src/ATen/native/TopKImpl.h#L26-L76) 相比，这里只有一条 O(n log(k+1)) 路径，易于约定同分时按源位置排序。前缀和沿单轴累加，反向等价于后缀和。
 - [线性方程组](../src/solve.mbt) 在独立的列主序 Double 工作区上执行部分选主元 LU 或三角求解，因子可被不同右端和广播批次复用。对应的 LAPACK 或 BLAS 符号缺失时，单项回到 MoonBit。对 `AX=B`，给定上游 `G`，先求 `AᵀZ=G`，再将 `Z` 和 `−ZXᵀ` 分给 B 和 A，并分别消去广播维。两个分支共享一次转置求解。参见 [solve 的导数](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/csrc/autograd/FunctionsManual.cpp#L6666-L6712) 和 [Cholesky 的导数](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/csrc/autograd/FunctionsManual.cpp#L2291-L2314)。奇异矩阵的行列式可返回零，当前不提供奇异点的行列式梯度。
 
 ### 数值规则
@@ -113,7 +113,7 @@ PyTorch 的 [autograd engine](https://github.com/pytorch/pytorch/blob/46732ab04d
 
 - SGD 支持动量和 Nesterov。Adam 的 L2 项进入梯度，AdamW 的权重衰减单独作用于权重。裁剪系数参考 [PyTorch clip_grad_norm_](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/nn/utils/clip_grad.py#L170-L183)，偏差修正及 epsilon 位置可对照 [Adam](https://github.com/pytorch/pytorch/blob/46732ab04d80d52c377974c6cdcfb906fb889a84/torch/optim/adam.py#L531-L547)。融合内核一次遍历同时写出两个新矩和新权重。[对照测试](../src/optim/optimizer_test.mbt)检查连续多步、梯度裁剪、失败回滚及恢复。
 - [SafeTensors](../src/safetensors) 采用[官方格式](https://github.com/safetensors/safetensors/blob/82651113813c334ef323ff567dc0373a78f84253/README.md#L76-L104)的 F32/F64 子集，按逻辑行主序输出小端字节。解码检查头长度、UTF-8、重复键、无符号整数语法、区间和精确字节覆盖。格式里的形状不允许负号或浮点形式。编解码器处理内存中的整份数据，文件打开、权限、持久化和替换由应用负责。
-- [检查点](../src/optim/checkpoint.mbt) 由参数、动量或一二阶矩、步数和当前超参数构成，按相同参数顺序恢复。同形参数互换无法自动识别。恢复完整训练还需应用保留随机流、环境状态、数据位置与调度进度。导出推理权重时可直接指定 PyTorch 的 `state_dict` 名称。
+- [检查点](../src/optim/checkpoint.mbt) 由参数、动量或一二阶矩、步数和当前超参数构成，按相同参数顺序恢复。同形参数互换无法自动识别。Metal 训练同步后会保存下一批的 Philox 密钥。应用仍需保留即时执行的随机流、环境状态、数据位置与调度进度。导出推理权重时可直接指定 PyTorch 的 `state_dict` 名称。
 
 ## 对强化学习的针对性检验
 
@@ -123,6 +123,6 @@ PyTorch 的 [autograd engine](https://github.com/pytorch/pytorch/blob/46732ab04d
 
 ## 当前边界与后续判断
 
-当前支持稠密实数张量与一阶反向模式。显式图支持主机重放和部分算子融合，[动态计划和混合精度](execution.zh-CN.md)支持有界形状缓存、联合前后向和带主权重的训练。设备驻留限定单个 Metal 设备，矩阵输入可以用 F16 或 BF16。尚无稀疏布局、二阶梯度、CUDA 或分布式执行。索引和维度使用 Int32，实际可分配大小还受目标运行时与可用内存限制。图编号、参数变更和随机流面向单个 MoonBit 运行时。验证结果受具体工具链、硬件与内核选择影响。
+当前支持稠密实数张量与一阶反向模式。显式图支持主机重放和部分算子融合，[动态计划和混合精度](execution.zh-CN.md)支持有界形状缓存、联合前后向和带主权重的训练。设备驻留限定单个 Metal 设备，矩阵和卷积输入可以用 F16 或 BF16。[设备索引、随机数和卷积](metal-operators.zh-CN.md)共用同一套调度和存储管理。尚无稀疏布局、二阶梯度、CUDA 或分布式执行。索引和维度使用 Int32，实际可分配大小还受目标运行时与可用内存限制。图编号、参数变更和随机流面向单个 MoonBit 运行时。验证结果受具体工具链、硬件与内核选择影响。
 
-选择执行方式时，先测量实际形状下的主机时间、常驻设备时间与传输时间。短查询注意力已有专用内核，长序列、带掩码的注意力和卷积列展开仍需单独评估峰值占用。
+选择执行方式时，先测量实际形状下的主机时间、常驻设备时间与传输时间。短查询注意力已有专用内核，长序列、带掩码的注意力和主机卷积列展开仍需单独评估峰值占用。

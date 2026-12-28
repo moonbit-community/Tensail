@@ -67,10 +67,15 @@ shows a cached forward and backward with dynamic loss scaling.
 
 With the [macOS Metal plugin](docs/backends.md), use
 [`optimizer.metal`](src/optim/README.mbt.md#resident-metal-training)
-to capture a scalar loss over a deterministic model. Each batch runs the
+to capture a scalar loss. Each batch runs the
 forward pass, backward pass, global norm clipping and SGD, Adam or AdamW
 update in one command buffer. Parameters and optimizer state stay on the
 device. Call `trainer.sync()` before host evaluation or checkpointing.
+
+Use `optimizer.metal_indexed` for Int32 token IDs and class labels.
+Pass `key=@tensail.RandomKey(42UL)` to train with dropout. The next key
+is saved with the optimizer after sync. For a convolutional classifier,
+add `--cnn` to the digits example below.
 
 After [building the plugin](docs/backends.md#optional-metal-on-macos), run
 150 training steps on Metal. The synced classifier predicts `[0, 1, 1, 0]`.
@@ -85,7 +90,8 @@ The [handwritten digits example](src/examples/digits/main.mbt) trains on
 resumes from a checkpoint. See the [data and run commands](docs/metal-training.zh-CN.md#手写数字分类与中途恢复).
 The [design and M4 measurements (中文)](docs/metal-training.zh-CN.md)
 cover dynamic batches, mixed precision, overflow recovery and comparisons
-with MLX and PyTorch MPS.
+with MLX and PyTorch MPS. See the [operator study (中文)](docs/metal-operators.zh-CN.md)
+for on-device indexing, sampling, convolution and cross-operator fusion.
 
 ## Run a training example
 

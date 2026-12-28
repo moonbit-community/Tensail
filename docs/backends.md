@@ -128,10 +128,31 @@ smallest fit within 25% slack. Idle contents are
 in-flight values valid. A later completion may return more buffers. The
 pipeline cache and live allocations are separate.
 
+### Integer grids, random draws and convolution
+
+- Declare `graph.index_input(shape)` or call `capture_indexed`. Pass a
+  separate `indices=[ids.to_metal()]` to `run` or `submit`. Indices are
+  exact Int32 words, excluded from positional floating inputs, gradients
+  and autocast. Each grid is checked against all live uses before submission.
+  `take`, `gather`, `scatter_add` and `embedding` support duplicate indices.
+- `argmin`, `argmax`, `argsort`, `sort` and `topk` also run directly on a
+  `MetalTensor`. These calls complete synchronously and produce resident
+  index buffers. A generated grid keeps a conservative range, so a narrower
+  consumer may reject even a particular sample that happens to fit.
+- For captured `rand`, `randn` or active dropout, pass `key=` to each replay.
+  A standalone stochastic plan uploads a 16-byte key once per submission.
+  `key.randint_metal(shape, high)` makes resident Int32 samples in a
+  separate command. See the [executable examples](../src/README.mbt.md#index-inputs-and-replay-keys).
+- `conv2d` and `conv_transpose2d` use NCHW tensors. Convolutions, their
+  input and weight derivatives, `unfold2d`, `fold2d` and 2D pooling have
+  Metal kernels. Convolution avoids a full patch matrix. Filter gradients
+  may use a second reduction dispatch and up to 4 MiB of shared scratch.
+  This limit applies to filter partials only. See [operator design and measurements](metal-operators.zh-CN.md).
+
 ### Compact operands and dynamic plans
 
 `plan.autocast(F16)` and `plan.autocast(BF16)` share rounded operands of
-matrix products. The public result is F32. The device pipeline uses
+matrix products and convolutions. The public result is F32. The device pipeline uses
 half-sized operand buffers. Its measured performance depends on shape,
 device and whether packing happens in every submission.
 
@@ -175,21 +196,27 @@ capture have not been implemented.
 
 See the [classifier example](../src/optim/README.mbt.md#resident-metal-training)
 and [implementation notes and measurements](metal-training.zh-CN.md).
-`Optimizer::metal` requires the graph extension. Start with Float32
-parameters and Float32 data. Autocast optionally narrows forward and backward
-matrix operands. The learning rate, scale, clipping and optimizer state do
+`Optimizer::metal` and `Optimizer::metal_indexed` require the graph extension.
+Start with Float32 parameters and Float32 data. Use `metal_indexed` to pass
+Int32 tokens or labels. Autocast optionally narrows forward and backward
+matrix and convolution operands. The learning rate, scale, clipping and optimizer state do
 not require transfers of weight or gradient arrays between steps.
 
 `MetalTrainer::run` submits one command per batch and reads a single 32-byte
 report at the end. It checks every command, including earlier commands in
 the same run. A hard error leaves the previous session state intact.
 Warm the shape cache and upload the data before measuring transfer counters.
-An explicit `sync()` publishes the weights and slots to the host optimizer.
+An explicit `sync()` publishes weights, slots and the next optional random
+key to the host optimizer. Use `key=@tensail.RandomKey(seed)` for a new
+stochastic run. The GPU advances it for each stochastic batch, including
+skipped updates. Restore the checkpoint and omit `key` to continue.
 Program capture, compilation and driver work still use the CPU.
 
 ```sh
 TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
   moon bench src/optim/metal_bench_test.mbt --target native --release
+TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
+  moon bench src/metal_ops_bench_test.mbt --target native --release
 ```
 
 ### Verification

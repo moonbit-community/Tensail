@@ -61,6 +61,10 @@ fn main {
 每个批次用一条命令缓冲区完成前向、反向、全局梯度裁剪以及 SGD、Adam 或 AdamW 更新。
 参数和优化器状态保留在设备上。在主机评估或保存检查点之前调用 `trainer.sync()`。
 
+训练时用 `optimizer.metal_indexed` 传入 Int32 词项和类别标签。启用 Dropout 时指定
+`key=@tensail.RandomKey(42UL)`，同步后优化器检查点会保存下一批的随机状态。
+下方的手写数字示例加上 `--cnn` 即可训练卷积网络。
+
 按[插件构建步骤](docs/backends.md#optional-metal-on-macos)编译一次后，在仓库根目录运行以下命令。示例在 Metal 上训练 150 步，同步后应预测出 `[0, 1, 1, 0]`。
 
 ```sh
@@ -69,6 +73,7 @@ TENSAIL_METAL="$PWD/_build/libtensail_metal.dylib" \
 ```
 
 [手写数字分类](docs/metal-training.zh-CN.md#手写数字分类与中途恢复)展示如何保留尾批、从检查点恢复训练并直接用设备权重评估。[Metal 训练设计与 M4 实测](docs/metal-training.zh-CN.md)介绍混合精度、溢出跳步和回滚，以及与 MLX 和 PyTorch MPS 的逐步数值对照。
+[Metal 算子设计与实测](docs/metal-operators.zh-CN.md)说明 GPU 索引、Embedding、随机采样、卷积和跨算子融合的实现与限制。
 
 ## 先跑一次完整训练
 

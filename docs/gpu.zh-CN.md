@@ -65,6 +65,8 @@ flowchart TD
 | 类型 | 当前实现 | 何时分开执行 |
 | --- | --- | --- |
 | 逐元素与广播 | [生成 MSL](../src/metal_shader.mbt)，把广播坐标、标量常量、算术和激活编入同一函数。用 Float32 的位模式传递常量 | 形状变化需要不同索引、超出规模或还有别的读者。常量和简单标量运算可跨广播 |
+| 索引与随机数 | [整数网格](metal-operators.zh-CN.md)的加载可融合逐元素运算和归约。Dropout 按逻辑位置重建掩码 | 共享结果需要保留。散射有独立写入顺序 |
+| 二维卷积 | [直接计算或隐式矩阵乘法](../src/metal_conv_tile.mbt)，支持融合偏置、激活和写入时的类型转换 | 权重梯度可能需要分块和第二次归约 |
 | 归约 | [行内 SIMD 归约](../src/metal_reduce.mbt)。内层步幅至少 8 且宽度至少 32 的跨行求和按 32×8 分块。长行且输出较少时分两次派发，共享至多 1024 个部分和 | 空归约单独写零或 NaN。第二次派发按原长度除，不能对不同长度的分块均值再平均 |
 | Softmax、LogSoftmax、LayerNorm 和 RMSNorm | 每组一个行操作，允许融合前后的逐元素变换。每个线程最多保存 16 个局部元素，较宽时借用待写输出 | 普通 Softmax 限最后一轴。归一化覆盖非空尾部形状，反向使用独立内核 |
 | 矩阵乘法 | [MPSMatrixMultiplication](https://developer.apple.com/documentation/metalperformanceshaders/mpsmatrixmultiplication) 处理三个维度均为 32 的倍数的等批次 F32 矩阵。右侧共享且左侧无需转置时可先把批次折叠到行数 | 其余情况用[分块着色器](../src/metal_matmul.mbt)，满足设备和尺寸条件时使用 32×32 SIMD 块，否则使用 16×16 通用块。内维为零直接填零 |
@@ -94,7 +96,7 @@ flowchart TD
 
 ## 正确性边界
 
-Metal 图默认使用稠密 Float32，[混合精度计划](execution.zh-CN.md)允许紧凑的矩阵操作数，主机上的 F64、掩码、索引和完整 `nn` 接口仍有独立价值。传入跟踪中的主机张量会得到 `GradientError`。若需要训练，请在图中记录 `gradients`，或保留主机上的即时求导。下载得到新的未跟踪张量。
+Metal 图默认使用稠密 Float32，[混合精度计划](execution.zh-CN.md)允许紧凑的矩阵和卷积操作数。Int32 网格作为独立输入，支持[设备查表、排序和采样](metal-operators.zh-CN.md)。F64 和任意布尔掩码仍需主机路径。传入跟踪中的主机张量会得到 `GradientError`。若需要训练，请在图中记录 `gradients`，或保留主机上的即时求导。下载得到新的未跟踪张量。
 
 GPU 的常量、并行归约、归一化和矩阵乘法累加使用 Float32。主机的部分统计量用 Double 累加。即使使用 [Metal 安全数学模式](https://developer.apple.com/documentation/metal/mtlmathmode/safe)，求和次序、乘加舍入、非正规数和初等函数也可能有差异，不承诺按位一致。LayerNorm 先平移样本再求均值，避免大公共偏移吞掉微小波动。发现平方和非有限时，从原始输入按精确的二次幂缩放后重新计算，连同 epsilon 和反向缩放一起修正。该补救只用于归一化，普通求和、乘法及未缩放的注意力分数仍可能溢出。
 
