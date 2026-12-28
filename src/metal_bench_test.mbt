@@ -7,15 +7,18 @@ fn measure_graph(
   name : String,
   plan : @tensail.Plan,
   args : Array[@tensail.Tensor],
+  indices~ : Array[@tensail.Indices] = [],
+  key? : @tensail.RandomKey,
 ) -> Unit {
   guard @tensail.metal_metrics() is Some(_) else { return }
   let inputs = args.map(t => try! t.to_metal())
+  let ids = indices.map(t => try! t.to_metal())
   let eager_steps = try! plan.metal(fuse=false)
   let fused = try! plan.metal()
   // Bench::keep retains the last result until the following iteration.
   for program in [fused, eager_steps] {
-    b.keep(try! program.run(inputs))
-    b.keep(try! program.run(inputs))
+    b.keep(try! program.run(inputs, indices=ids, key?))
+    b.keep(try! program.run(inputs, indices=ids, key?))
   }
   let plain = plan.metal_summary(fuse=false)
   let opt = plan.metal_summary()
@@ -24,16 +27,21 @@ fn measure_graph(
   )
   let start = @tensail.metal_metrics().unwrap()
   b.bench(name="\{name} resident unfused", () => {
-    b.keep(try! eager_steps.run(inputs))
+    b.keep(try! eager_steps.run(inputs, indices=ids, key?))
   })
-  b.bench(name="\{name} resident fused", () => b.keep(try! fused.run(inputs)))
+  b.bench(name="\{name} resident fused", () => {
+    b.keep(try! fused.run(inputs, indices=ids, key?))
+  })
   let stop = @tensail.metal_metrics().unwrap()
   println(
     "\{name} resident submissions \{stop.submissions - start.submissions}, allocations \{stop.allocations - start.allocations}, reuses \{stop.reuses - start.reuses}, uploaded \{stop.uploaded_bytes - start.uploaded_bytes}, downloaded \{stop.downloaded_bytes - start.downloaded_bytes}",
   )
   b.bench(name="\{name} fused round trip", () => {
     let upload = args.map(x => try! x.to_metal())
-    b.keep(try! fused.run(upload).map(t => try! t.download()))
+    let grids = indices.map(t => try! t.to_metal())
+    b.keep(
+      try! fused.run(upload, indices=grids, key?).map(t => try! t.download()),
+    )
   })
 }
 
