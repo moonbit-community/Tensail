@@ -70,10 +70,11 @@ fn MetalRule::control_shader(
     None => "out.clip = 1.0f;"
     Some(v) => {
       let l = metal_literal(v)
-      // Apple GPUs can flush a subnormal multiplier to zero even when
-      // the clipped gradient is ordinary. Normalize before multiplying.
+      // Check the rounded norm before adding epsilon. Both a norm overflow
+      // and a subnormal multiplier need clipping in units of the peak.
       (
-        $|out.clip = min(1.0f, \{l} / (peak * factor + 1e-6f));
+        $|float norm = peak * factor;
+        $|out.clip = min(1.0f, isinf(norm) ? 0.0f : \{l} / (norm + 1e-6f));
         $|if (out.clip < FLT_MIN && peak > 0) {
         $|    out.clip = 0;
         $|    out.clipped_peak = \{l} / (factor + 1e-6f / peak);
