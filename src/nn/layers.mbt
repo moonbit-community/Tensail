@@ -105,9 +105,7 @@ pub impl Module for Dropout with fn forward(self, x, mode) {
   if mode == Eval || self.p == 0.0 {
     return x
   }
-  let samples = @tensail.rand(x.shape(), rng?=self.rng, dtype=F64)
-  let drop = samples.lt(@tensail.scalar(self.p, dtype=F64))
-  x.masked_fill(drop, 0.0).scale(1.0 / (1.0 - self.p))
+  x.dropout(self.p, rng?=self.rng)
 }
 
 ///|
@@ -119,20 +117,45 @@ pub impl Module for Dropout with fn parameters(_) {
 /// Trainable lookup table indexed by integers.
 pub struct Embedding {
   weight : Parameter
+  padding_idx : Int32?
+  scale_grad_by_freq : Bool
 }
 
 ///|
 /// Initialize a [vocabulary, width] table from a standard normal distribution.
+/// A padding row starts at zero and receives no lookup gradient. Negative
+/// padding_idx counts from the end. Input token IDs remain nonnegative.
 pub fn Embedding::Embedding(
   vocabulary : Int32,
   width : Int32,
+  padding_idx? : Int32,
+  scale_grad_by_freq~ : Bool = false,
   dtype~ : DType = F32,
   rng? : @random.Rand,
 ) -> Embedding raise TensorError {
   guard vocabulary > 0 && width > 0 else {
     raise @tensail.ShapeError("embedding dimensions must be positive")
   }
-  { weight: Parameter(@tensail.randn([vocabulary, width], dtype~, rng?)), }
+  let padding_idx = padding_idx.map(i => {
+    guard i >= -vocabulary && i < vocabulary else {
+      raise @tensail.IndexError("embedding padding index out of range")
+    }
+    if i < 0 {
+      i + vocabulary
+    } else {
+      i
+    }
+  })
+  let init = @tensail.randn([vocabulary, width], dtype~, rng?)
+  let weight = if padding_idx is Some(row) {
+    let mask = @tensail.mask(Array::makei(vocabulary, i => i == row), [
+      vocabulary, 1,
+    ])
+    init.masked_fill(mask, 0)
+  } else {
+    init
+  }
+  { weight: Parameter(weight), padding_idx, scale_grad_by_freq, }
 }
 
 ///|
@@ -142,7 +165,13 @@ pub fn Embedding::forward(
   ids : @tensail.Indices,
   mode : Mode,
 ) -> Tensor raise TensorError {
-  self.weight.value(mode~).embedding(ids)
+  self.weight
+  .value(mode~)
+  .embedding(
+    ids,
+    padding_idx?=self.padding_idx,
+    scale_grad_by_freq=self.scale_grad_by_freq,
+  )
 }
 
 ///|

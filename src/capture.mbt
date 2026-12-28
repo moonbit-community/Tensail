@@ -5,11 +5,33 @@
 priv struct Recorder {
   graph : Graph
   samples : Array[Tensor]
+  indices : Array[(Indices, IndexExpr)]
   mut error : String?
 }
 
 ///|
 let recording : @ref.Ref[Recorder?] = @ref.Ref(None)
+
+///|
+fn Recorder::index(self : Recorder, ids : Indices) -> IndexExpr? {
+  for (value, expr) in self.indices {
+    if physical_equal(ids, value) {
+      return Some(expr)
+    }
+  }
+  None
+}
+
+///|
+fn Recorder::require_indices(
+  self : Recorder,
+  ids : Indices,
+) -> IndexExpr raise TensorError {
+  guard self.index(ids) is Some(expr) else {
+    raise CaptureError("pass integer grids through capture_indexed")
+  }
+  expr
+}
 
 ///|
 fn Recorder::find(self : Recorder, value : Tensor) -> Expr? {
@@ -62,14 +84,31 @@ fn recorded(value : Tensor, expr : Expr) -> Tensor {
 }
 
 ///|
+fn Recorder::dtype(self : Recorder) -> DType {
+  if self.samples.is_empty() {
+    F32
+  } else {
+    self.samples[0].buf.dtype()
+  }
+}
+
+///|
+/// A traced dense result needs a valid buffer for downstream view and
+/// shape operations. Avoid touching sample indices, expanding image
+/// patches or drawing from a mutable host RNG during specialization.
+fn Recorder::placeholder(self : Recorder, expr : Expr) -> Tensor {
+  let shape = expr.dims()
+  recorded(dense(Buffer::filled(product(shape), 0, self.dtype()), shape), expr)
+}
+
+///|
 /// Fill literals share the plan's execution dtype. A traced constructor
 /// must agree with it, including when the constant is itself an output.
 fn Tensor::constant(self : Tensor, value : Double) -> Tensor {
   guard recording.val is Some(r) else { return self }
-  let dtype = if r.samples.is_empty() { F32 } else { r.samples[0].buf.dtype() }
   if self.node is Some(_) {
     capture_barrier("pass trainable constants as capture inputs")
-  } else if self.buf.dtype() != dtype {
+  } else if self.buf.dtype() != r.dtype() {
     capture_barrier("constant precision differs from capture inputs")
   } else {
     return recorded(self, r.graph.record(Fill(value), [], self.layout.shape))
@@ -117,9 +156,31 @@ pub fn capture(
   samples : ArrayView[Tensor],
   forward : (Array[Tensor]) -> Array[Tensor] raise TensorError,
 ) -> Plan raise TensorError {
+  capture_indexed(samples, [], (xs, _) => forward(xs))
+}
+
+///|
+/// Record a forward with separate positional inputs for integer grids.
+/// Use the callback's index arguments so two equal samples stay independent.
+pub fn capture_indexed(
+  samples : ArrayView[Tensor],
+  indices : ArrayView[Indices],
+  forward : (Array[Tensor], Array[Indices]) -> Array[Tensor] raise TensorError,
+) -> Plan raise TensorError {
   capture_forbidden("nested graph capture")
   let graph = Graph()
-  let r : Recorder = { graph, samples: samples.to_owned(), error: None, }
+  let r : Recorder = {
+    graph,
+    samples: samples.to_owned(),
+    indices: [],
+    error: None,
+  }
+  let grids = Array::makei(indices.length(), i => {
+    let sample = indices[i]
+    let value : Indices = { data: sample.data, layout: sample.layout, }
+    r.indices.push((value, graph.index_input(sample.layout.shape)))
+    value
+  })
   let args = Array::makei(samples.length(), i => {
     let sample = samples[i]
     check_dtype(samples[0], sample)
@@ -130,7 +191,7 @@ pub fn capture(
   defer {
     recording.val = None
   }
-  let results = forward(args)
+  let results = forward(args, grids)
   if r.error is Some(message) {
     raise CaptureError(message)
   }
@@ -145,12 +206,28 @@ pub fn DynamicPlan::capture(
   forward : (Array[Tensor]) -> Array[Tensor] raise TensorError,
   capacity~ : Int32 = 8,
 ) -> DynamicPlan raise TensorError {
-  DynamicPlan::create(spec, capacity, (_, samples) => {
-    guard samples is Some(xs) else {
-      raise CaptureError(
-        "call prepare with tensors before looking up a new capture signature",
-      )
-    }
-    capture(xs, forward)
-  })
+  DynamicPlan::capture_indexed(spec, [], (xs, _) => forward(xs), capacity~)
+}
+
+///|
+/// Trace tensor functions with reusable integer bindings per shape signature.
+pub fn DynamicPlan::capture_indexed(
+  spec : ArrayView[Array[Dim]],
+  index_spec : ArrayView[Array[Dim]],
+  forward : (Array[Tensor], Array[Indices]) -> Array[Tensor] raise TensorError,
+  capacity~ : Int32 = 8,
+) -> DynamicPlan raise TensorError {
+  DynamicPlan::create(
+    spec,
+    capacity,
+    signature => {
+      guard signature.samples is Some(xs) else {
+        raise CaptureError(
+          "call prepare with tensors before looking up a new capture signature",
+        )
+      }
+      capture_indexed(xs, signature.grids, forward)
+    },
+    index_spec~,
+  )
 }

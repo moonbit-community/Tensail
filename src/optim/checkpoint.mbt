@@ -3,7 +3,8 @@ const FORMAT = "tensail.optimizer.v1"
 
 ///|
 /// Save parameters in optimizer order together with all moments and current
-/// hyperparameters. This does not include application data or random streams.
+/// hyperparameters and a synchronized Metal random key, if present.
+/// Application data and eager PCG streams remain caller-owned.
 pub fn Optimizer::checkpoint(
   self : Optimizer,
 ) -> Bytes raise @safetensors.FormatError {
@@ -25,6 +26,10 @@ pub fn Optimizer::checkpoint(
     meta["loss_scale"] = s.value.to_string()
     meta["growth_interval"] = s.interval.to_string()
     meta["growth_tracker"] = s.good.to_string()
+  }
+  if self.random_key is Some(k) {
+    meta["philox_seed"] = k.seed.to_string()
+    meta["philox_counter"] = k.counter.to_string()
   }
   match self.rule {
     Sgd(momentum~, nesterov~, velocity~) => {
@@ -140,6 +145,15 @@ pub fn restore(
       opt
     }
     _ => raise @tensail.InvalidArgument("unknown optimizer in checkpoint")
+  }
+  if meta.contains("philox_seed") || meta.contains("philox_counter") {
+    let key = @tensail.RandomKey(
+      @string.parse_uint64(meta.get_or_default("philox_seed", "")),
+      counter=@string.parse_uint64(meta.get_or_default("philox_counter", "")),
+    ) catch {
+      _ => raise @tensail.InvalidArgument("invalid Philox state")
+    }
+    opt.random_key = Some(key)
   }
   if meta.contains("loss_scale") ||
     meta.contains("growth_tracker") ||

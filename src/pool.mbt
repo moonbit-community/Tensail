@@ -1,6 +1,6 @@
 ///|
 priv enum Pool {
-  Maximum(FixedArray[Int32])
+  Maximum
   Average(Bool)
 }
 
@@ -23,9 +23,10 @@ fn[T : Real] pool_kernel(
   w : Window,
   op : Pool,
   backward : Bool,
+  winners : FixedArray[Int32],
 ) -> FixedArray[T] {
   let dest = FixedArray::make(length, T::narrow(0.0))
-  if backward && op is Maximum(winners) {
+  if backward && op is Maximum {
     for i, j in winners {
       dest[j] += values[offset + i]
     }
@@ -39,7 +40,7 @@ fn[T : Real] pool_kernel(
       for x in 0..<w.count {
         let (left, right) = w.bounds(x)
         match op {
-          Maximum(positions) => {
+          Maximum => {
             let mut best = base + top * w.size + left
             let mut value = values[offset + best]
             for row in top..<bottom {
@@ -53,8 +54,8 @@ fn[T : Real] pool_kernel(
               }
             }
             dest[out] = value
-            if positions.length() != 0 {
-              positions[out] = best
+            if winners.length() != 0 {
+              winners[out] = best
             }
           }
           Average(include_pad) => {
@@ -98,6 +99,7 @@ fn pool_apply(
   w : Window,
   op : Pool,
   backward : Bool,
+  winners : FixedArray[Int32],
 ) -> Tensor {
   let x = input.detach().contiguous()
   let offset = x.layout.offset
@@ -105,11 +107,15 @@ fn pool_apply(
   let planes = shape[0] * shape[1]
   let buf = match x.buf {
     Singles(data) =>
-      Singles(pool_kernel(data, offset, length, planes, h, w, op, backward))
+      Singles(
+        pool_kernel(data, offset, length, planes, h, w, op, backward, winners),
+      )
     Doubles(data) =>
-      Doubles(pool_kernel(data, offset, length, planes, h, w, op, backward))
+      Doubles(
+        pool_kernel(data, offset, length, planes, h, w, op, backward, winners),
+      )
     Compact(kind, _) =>
-      return pool_apply(x.cast(F32), shape, h, w, op, backward).cast(
+      return pool_apply(x.cast(F32), shape, h, w, op, backward, winners).cast(
         kind.dtype(),
       )
   }
@@ -117,15 +123,13 @@ fn pool_apply(
 }
 
 ///|
-fn Tensor::pool(
-  self : Tensor,
+fn pool_windows(
+  old : Array[Int32],
   kernel : (Int32, Int32),
   stride : (Int32, Int32)?,
   padding : (Int32, Int32),
-  op : Pool,
-) -> Tensor raise TensorError {
-  let old = self.layout.shape
-  guard self.rank() == 4 &&
+) -> (Window, Window, Array[Int32]) raise TensorError {
+  guard old.length() == 4 &&
     padding.0 <= kernel.0 / 2 &&
     padding.1 <= kernel.1 / 2 else {
     raise ShapeError(
@@ -140,14 +144,42 @@ fn Tensor::pool(
     (1, 1),
   )
   let shape = [old[0], old[1], h.count, w.count]
-  let n = checked_numel(shape)
-  let op = if self.requires_grad() && op is Maximum(_) {
-    Maximum(FixedArray::make(n, 0))
-  } else {
-    op
+  ignore(checked_numel(shape))
+  (h, w, shape)
+}
+
+///|
+fn Tensor::pool(
+  self : Tensor,
+  kernel : (Int32, Int32),
+  stride : (Int32, Int32)?,
+  padding : (Int32, Int32),
+  op : Pool,
+) -> Tensor raise TensorError {
+  let (h, w, shape) = pool_windows(self.layout.shape, kernel, stride, padding)
+  if recording.val is Some(r) {
+    let expr = r.graph.record(Pooling(h, w, op), [r.require(self).id], shape)
+    return r.placeholder(expr)
   }
-  let y = pool_apply(self, shape, h, w, op, false)
-  y.with_parent(self, g => pool_apply(g, old, h, w, op, true))
+  self.pooled(shape, h, w, op)
+}
+
+///|
+fn Tensor::pooled(
+  self : Tensor,
+  shape : Array[Int32],
+  h : Window,
+  w : Window,
+  op : Pool,
+) -> Tensor {
+  let old = self.layout.shape
+  let winners = if self.requires_grad() && op is Maximum {
+    FixedArray::make(product(shape), 0)
+  } else {
+    []
+  }
+  let y = pool_apply(self, shape, h, w, op, false, winners)
+  y.with_parent(self, g => pool_apply(g, old, h, w, op, true, winners))
 }
 
 ///|
@@ -159,7 +191,7 @@ pub fn Tensor::max_pool2d(
   stride? : (Int32, Int32),
   padding~ : (Int32, Int32) = (0, 0),
 ) -> Tensor raise TensorError {
-  self.pool(kernel, stride, padding, Maximum([]))
+  self.pool(kernel, stride, padding, Maximum)
 }
 
 ///|

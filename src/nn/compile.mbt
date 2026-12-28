@@ -18,8 +18,9 @@ struct CompiledModule {
 }
 
 ///|
-/// Capture a deterministic forward. Keep the module structure and parameter
-/// list stable. Changing parameter values does not invalidate a plan.
+/// Capture a forward. Stochastic plans require an explicit replay key.
+/// Keep module structure and parameter order stable. Changing parameter
+/// values does not invalidate a plan.
 pub fn compile(
   model : &Module,
   input : ArrayView[@tensail.Dim],
@@ -79,8 +80,9 @@ pub fn CompiledModule::prepare(
 pub fn CompiledModule::forward(
   self : CompiledModule,
   x : Tensor,
+  key? : @tensail.RandomKey,
 ) -> Tensor raise TensorError {
-  self.program.run(self.inputs(x))[0]
+  self.program.run(self.inputs(x), key?)[0]
 }
 
 ///|
@@ -89,6 +91,7 @@ pub fn CompiledModule::forward(
 pub fn CompiledModule::forward_metal(
   self : CompiledModule,
   x : @tensail.MetalTensor,
+  key? : @tensail.RandomKey,
 ) -> @tensail.MetalTensor raise TensorError {
   guard self.mode == Eval else {
     raise @tensail.GradientError("forward_metal requires an evaluation module")
@@ -117,7 +120,7 @@ pub fn CompiledModule::forward_metal(
       args.push(value)
     }
   }
-  executable.run(args)[0]
+  executable.run(args, key?)[0]
 }
 
 ///|

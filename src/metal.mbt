@@ -12,6 +12,8 @@ priv struct MetalDriver {
   upload : (FixedArray[Float], Int32, Int32) -> MetalHandle
   allocate : (Int32) -> MetalHandle
   download : (MetalHandle, FixedArray[Float]) -> Bool
+  upload_indices : (FixedArray[Int32], Int32) -> MetalHandle
+  download_indices : (MetalHandle, FixedArray[Int32]) -> Bool
   compute : (Bytes, FixedArray[Int32], Int32, Int32, FixedArray[Byte]) -> MetalHandle
   mps_aligned : (Int32, Int32, Int32) -> Bool
   matmul : (Int32, Int32, Int32, Int32, Int32, Int32, Int32, Bool, Bool) -> MetalHandle
@@ -150,6 +152,7 @@ pub fn MetalTensor::download(self : MetalTensor) -> Tensor raise TensorError {
 /// Compiled pipeline states and slot assignments. Replay never mutates them.
 struct MetalPlan {
   plan : Plan
+  index_limits : Array[Int32?]
   kernels : FixedArray[MetalHandle]
   requested : Array[Int32]
   formats : Array[DType]
@@ -256,9 +259,13 @@ fn MetalDriver::finish(
 pub fn MetalPlan::submit(
   self : MetalPlan,
   inputs : ArrayView[MetalTensor],
+  indices~ : ArrayView[MetalIndices] = [],
+  key? : RandomKey,
 ) -> MetalJob raise TensorError {
   let driver = require_metal()
   self.plan.check_count(inputs.length())
+  self.plan.check_key(key)
+  self.plan.check_indices(indices, self.index_limits)
   for i, x in inputs {
     self.plan.check_input(i, x.shape)
     guard x.dtype == self.formats[i] else {
@@ -266,9 +273,17 @@ pub fn MetalPlan::submit(
     }
   }
   let count = inputs.length()
-  let buffers = FixedArray::makei(count + self.capacities.length(), i => {
+  let external = count + self.capacities.length()
+  let extra = if self.plan.sites == 0 { 0 } else { 1 }
+  let buffers = FixedArray::makei(external + indices.length() + extra, i => {
     if i < count {
       return inputs[i].data
+    }
+    if i == external + indices.length() {
+      return key.unwrap().upload(driver)
+    }
+    if i >= external {
+      return indices[i - external].data
     }
     driver.buffer(self.capacities[i - count])
   })
@@ -299,8 +314,10 @@ pub fn MetalJob::wait(self : MetalJob) -> Array[MetalTensor] raise TensorError {
 pub fn MetalPlan::run(
   self : MetalPlan,
   inputs : ArrayView[MetalTensor],
+  indices~ : ArrayView[MetalIndices] = [],
+  key? : RandomKey,
 ) -> Array[MetalTensor] raise TensorError {
-  self.submit(inputs).wait()
+  self.submit(inputs, indices~, key?).wait()
 }
 
 ///|
@@ -312,6 +329,16 @@ pub fn Plan::metal(
   self : Plan,
   fuse~ : Bool = true,
   compact~ : ArrayView[Int32] = [],
+) -> MetalPlan raise TensorError {
+  self.compile_metal(fuse, compact, training=false)
+}
+
+///|
+fn Plan::compile_metal(
+  self : Plan,
+  fuse : Bool,
+  compact : ArrayView[Int32],
+  training~ : Bool,
 ) -> MetalPlan raise TensorError {
   let driver = require_metal()
   let self = self.lower_products(None)
@@ -331,14 +358,41 @@ pub fn Plan::metal(
       continue
     }
     let slots = step.args.map(id => schedule.slots[id])
+    if self.nodes[step.body[0]].op is (Gather(spec) | Scatter(spec)) {
+      slots.push(
+        self.input_count + schedule.capacities.length() + spec.ids.slot,
+      )
+    }
     let dest = schedule.slots[step.result]
     let overwrite = slots.search(dest)
     let shader = match node.op {
       Input | Reshape(_) | Detach | Contiguous | Affine(_) =>
         abort("non-executable step in Metal schedule")
-      Fill(_) | Expand | Map(_) | Zip(_) =>
+      Fill(_) | Random(_) | Expand | Map(_) | Zip(_) | Pack(_) | Gather(_) =>
         step.map_shader(self, size, overwrite?)
-      Pack(kind) => kind.pack_shader(size)
+      Patches(h, w, fold) => patch_shader(h, w, fold, size)
+      Pooling(h, w, op) => pool_shader(h, w, op, false, size)
+      PoolGrad(h, w, op) => pool_shader(h, w, op, true, size)
+      Convolve(spec, result) => {
+        let a = self.operand_type(node.args[0])
+        let b = self.operand_type(node.args[1])
+        let tail = step.epilogue(self)
+        if spec.tile_shader(
+            result,
+            a,
+            b,
+            tail,
+            driver.simd_matrix,
+            step.partitions,
+          )
+          is Some(shader) {
+          shader
+        } else if result is Filters {
+          spec.filter_shader(a, b, step.partitions)
+        } else {
+          spec.pixel_shader(result, a, b, tail)
+        }
+      }
       Permute(order) => {
         let input = Layout::dense(self.nodes[node.args[0]].shape)
         view_shader(
@@ -352,6 +406,16 @@ pub fn Plan::metal(
           slice.layout(Layout::dense(self.nodes[node.args[0]].shape)),
         )
       ScatterSlice(slice) => step.scatter_shader(node.shape, slice)
+      Scatter(_) if step.root != step.result => step.map_shader(self, size)
+      Scatter(spec) =>
+        if spec.split_scatter(node.shape) {
+          let base = node.args.length() == 2
+          let init = if base { [slots.remove(1), dest] } else { [dest] }
+          append_shader(initialize_scatter(size, base), init)
+          spec.striped_scatter(node.shape)
+        } else {
+          spec.scatter_add_shader(node.shape, node.args.length() == 2)
+        }
       Sum(axes~, mean~, ..) => step.sum_shader(self, size, axes, mean)
       Softmax(kind) => step.softmax_shader(self, size, kind, overwrite?)
       NormGrad(suffix~, eps~, center~) =>
@@ -366,7 +430,7 @@ pub fn Plan::metal(
       Normalize(suffix~, eps~, center~) =>
         step.norm_shader(self, size, product(suffix), eps, center)
       Matmul(dims) => {
-        if step.root != step.result {
+        if step.root != step.result && self.nodes[step.result].op is Matmul(_) {
           append_shader(step.attention_shader(self, dims), slots + [dest])
           continue
         }
@@ -374,7 +438,8 @@ pub fn Plan::metal(
         let b = self.operand_type(step.args[1])
         // Float32 output alone does not guarantee Float32 accumulation
         // with half inputs to MPS. Keep mixed products in our own kernels.
-        if a == F32 &&
+        if step.root == step.result &&
+          a == F32 &&
           b == F32 &&
           step.mps_shape(self, dims) is Some((rows, count)) &&
           (driver.mps_aligned)(rows, dims.n, dims.k) {
@@ -406,19 +471,42 @@ pub fn Plan::metal(
         }
       }
     }
+    let stochastic = step.stochastic(self)
+    let shader = if stochastic {
+      let offset = if training { KEY_OFFSET } else { 0 }
+      { ..shader, source: metal_random(offset) + "\n" + shader.source, }
+    } else {
+      shader
+    }
     if step.partitions > 1 {
       slots.push(schedule.partial_slot)
-      append_shader(shader, slots)
-      append_shader(step.merge_shader(self, size), [schedule.partial_slot, dest])
-    } else {
-      if overwrite is None {
-        slots.push(dest)
+    } else if overwrite is None {
+      slots.push(dest)
+    }
+    if stochastic {
+      // The trainer's last positional input already owns the control block.
+      let key_slot = if training {
+        self.input_count - 1
+      } else {
+        self.input_count +
+        schedule.capacities.length() +
+        self.index_shapes.length()
       }
-      append_shader(shader, slots)
+      slots.push(key_slot)
+    }
+    append_shader(shader, slots)
+    if step.partitions > 1 {
+      let merge = if node.op is Convolve(_, Filters) {
+        merge_filters(size, step.partitions)
+      } else {
+        step.merge_shader(self, size)
+      }
+      append_shader(merge, [schedule.partial_slot, dest])
     }
   }
   {
     plan: self,
+    index_limits: self.index_limits(),
     requested: compact.to_owned(),
     formats,
     summary: schedule.summary,

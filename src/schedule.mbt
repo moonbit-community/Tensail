@@ -42,7 +42,7 @@ fn Operation::device_alias(self : Operation) -> Bool {
 ///|
 fn Operation::is_map(self : Operation) -> Bool {
   match self {
-    Map(_) | Zip(_) | Expand | Fill(_) | Detach => true
+    Map(_) | Zip(_) | Expand | Fill(_) | Random(_) | Detach => true
     _ => false
   }
 }
@@ -67,9 +67,14 @@ fn Plan::groups(self : Plan, fuse : Bool, owners : Array[Int32]) -> Array[Step] 
     }
     if node.op
       is (Matmul(_)
-      | Pack(_)
+      | Convolve(_)
+      | Patches(_)
+      | Pooling(_)
+      | PoolGrad(_)
       | NormGrad(_)
       | Permute(_)
+      | Gather(_)
+      | Scatter(_)
       | Slice(_)
       | ScatterSlice(_)) {
       steps.push({
@@ -77,7 +82,11 @@ fn Plan::groups(self : Plan, fuse : Bool, owners : Array[Int32]) -> Array[Step] 
         root: i,
         body: [i],
         args: node.args,
-        partitions: 1,
+        partitions: if node.op is Convolve(spec, Filters) {
+          spec.filter_partitions()
+        } else {
+          1
+        },
       })
       continue
     }
@@ -106,8 +115,30 @@ fn Plan::groups(self : Plan, fuse : Bool, owners : Array[Int32]) -> Array[Step] 
       }
       let producer = self.nodes[id]
       let row = producer.op is Softmax(_) || producer.op is Normalize(_)
+      // An indexed load can feed a reduction without materializing the
+      // selected slices. The reduction still determines the output shape.
+      let sink = self.nodes[root].op
+      let indexed = producer.op is Gather(_) || producer.single_target()
+      let indexed_sum = indexed && sink is Sum(_) && product(domain) > 0
+      // Keep MPS for large Float32 products. Replacing it with a custom
+      // product costs more than a separate bias/activation dispatch.
+      let epilogue = indexed ||
+        producer.op is Convolve(_, Features | Image) ||
+        (
+          producer.op is Matmul(dims) &&
+          dims.k > 0 &&
+          (
+            dims.m < 32 ||
+            dims.n < 32 ||
+            self.operand_type(producer.args[0]) != F32
+          ) &&
+          body.any(n => self.nodes[n].op is Zip(Plus)) &&
+          self.attention_step(id, dims) is None
+        )
       let can_absorb = producer.op.is_map() ||
-        (row && self.nodes[root].op.is_map())
+        indexed_sum ||
+        (epilogue && sink is Pack(_)) ||
+        ((row || epilogue) && sink.is_map())
       // A constant or scalar scale/shift used by a broadcast (for example
       // the seed of a mean gradient) costs less than a separate dispatch.
       let fits = producer.shape == domain ||
@@ -118,11 +149,13 @@ fn Plan::groups(self : Plan, fuse : Bool, owners : Array[Int32]) -> Array[Step] 
         body.length() < MAX_STEP_OPS &&
         edges == self.uses[id] &&
         fits {
-        if row {
+        if row || epilogue {
           // Only one collective in a group. Keep other tail dependencies
           // as bindings so the load and store functions never refer to one
           // another's thread-local variables.
-          root = id
+          if !indexed_sum {
+            root = id
+          }
           for arg in pending {
             if !args.contains(arg) {
               args.push(arg)
@@ -132,6 +165,15 @@ fn Plan::groups(self : Plan, fuse : Bool, owners : Array[Int32]) -> Array[Step] 
         }
         absorbed[id] = true
         body.push(id)
+        if epilogue {
+          // The first bindings belong to the specialized loader. It
+          // computes a different address from the pointwise tail.
+          let tail = args.copy()
+          args.clear()
+          args.append(producer.args)
+          args.append(tail)
+          break
+        }
         pending.append(producer.args)
       } else if !args.contains(id) {
         args.push(id)
@@ -246,6 +288,9 @@ fn Plan::schedule(
     }
     if size != 0 {
       dispatches += 1
+      if result.op is Scatter(spec) && spec.split_scatter(result.shape) {
+        dispatches += 1
+      }
     }
     if step.partitions > 1 {
       let n = step.partitions * size

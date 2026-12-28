@@ -17,6 +17,20 @@ extern "c" fn graph_upload(
 extern "c" fn graph_allocate(n : Int32) -> MetalHandle = "tensail_graph_allocate"
 
 ///|
+#borrow(data)
+extern "c" fn graph_upload_indices(
+  data : FixedArray[Int32],
+  n : Int32,
+) -> MetalHandle = "tensail_graph_upload_indices"
+
+///|
+#borrow(buffer, out)
+extern "c" fn graph_download_indices(
+  buffer : MetalHandle,
+  out : FixedArray[Int32],
+) -> Bool = "tensail_graph_download_indices"
+
+///|
 #borrow(buffer, out)
 extern "c" fn graph_download(
   buffer : MetalHandle,
@@ -100,6 +114,8 @@ let metal_driver : MetalDriver? = if blas_backend == Accelerate &&
     upload: graph_upload,
     allocate: graph_allocate,
     download: graph_download,
+    upload_indices: graph_upload_indices,
+    download_indices: graph_download_indices,
     compute: graph_compute,
     mps_aligned,
     matmul: graph_matmul,

@@ -9,10 +9,10 @@ single-input layers. Shared parameters occur once in its parameter list.
 
 Linear weights have shape `[out, in]`. Extra leading dimensions pass through.
 Classes are on the final axis. Use `cross_entropy` for integer targets with
-that axis removed. For soft labels, or to compile a classifier for Metal,
-pass dense target probabilities of the same shape as the logits to
-`cross_entropy_probs`. Convert integer labels with `labels.one_hot(classes)`
-before capture. Both losses take logits directly.
+that axis removed. Use `cross_entropy_probs` for dense target probabilities
+of the same shape as the logits. Both losses take logits directly.
+For integer labels on Metal use `optimizer.metal_indexed`, as in the
+[training example](../optim/README.mbt.md#resident-metal-training).
 
 ```mbt check
 ///|
@@ -56,7 +56,7 @@ sequence, use `scores.causal_softmax(diagonal=keys-queries)`.
 ///|
 test "a sequence with one padding token" {
   let rng = @tensail.generator(88UL)
-  let table = @nn.Embedding(10, 8, rng~)
+  let table = @nn.Embedding(10, 8, padding_idx=0, rng~)
   let layer = @nn.SelfAttention(8, 2, causal=true, rng~)
   let tokens = @tensail.indices([3, 7, 0], [1, 3])
   let mask = @tensail.mask([true, true, false], [1, 1, 1, 3])
@@ -71,6 +71,12 @@ test "a sequence with one padding token" {
 A key mask suppresses attention **to** padded positions. Mask padded query
 positions separately in your objective. The attention core produces zeros
 for an empty set of keys. An output projection may still add bias.
+
+`padding_idx` initializes one row to zero and omits its lookup gradient.
+A subsequent assignment to that row is visible to reads. Optimizer rules
+such as weight decay still apply to the whole table. Negative padding
+indices count from the end. Pass `scale_grad_by_freq=true` to average each
+row's gradient over its occurrences. The gradient remains dense.
 
 ## Capture a module
 
@@ -103,9 +109,12 @@ test "compile deterministic layers with a dynamic batch" {
 Use `mode=Train` for eager gradients through the compiled host plan.
 A fixed snapshot from `prepare(x)` consumes the data followed by parameters
 in `net.parameters()` order. For a training VJP use `with_gradients` on
-the snapshot or capture a loss function. Dropout with a nonzero probability
-in training mode, arbitrary masks, embeddings and convolutions are outside
-the current capture subset. Execute those sections eagerly.
+the snapshot or capture a loss function. Active dropout uses the explicit
+`key=` argument of `forward` or the training session. Eager training still
+uses the layer's generator. Capture accepts NCHW 2D convolutions, transposed
+convolutions, average and max pooling. Use `capture_indexed` with the
+table's weight as a floating input for embedding functions. Arbitrary
+attention masks remain eager.
 
 `forward_metal` is for evaluation on prepared shapes. On a compatible
 plugin, eligible weights upload directly in the requested compact format.

@@ -97,6 +97,13 @@ test "compact gradients and checkpoints reject invalid states transactionally" {
   let invalid = @safetensors.encode(tensors, metadata~)
   assert_true(rejected(() => @optim.restore([p, q], invalid)))
   metadata["growth_tracker"] = "0"
+  metadata["philox_seed"] = "42"
+  let partial = @safetensors.encode(tensors, metadata~)
+  assert_true(rejected(() => @optim.restore([p, q], partial)))
+  metadata["philox_counter"] = "18446744073709551616"
+  let overflow = @safetensors.encode(tensors, metadata~)
+  assert_true(rejected(() => @optim.restore([p, q], overflow)))
+  metadata["philox_counter"] = "0"
   tensors["master.1"] = a
   let bad = @safetensors.encode(tensors, metadata~)
   assert_true(rejected(() => @optim.restore([p, q], bad)))

@@ -9,6 +9,7 @@ struct MetalTraining {
   mut rate : MetalTensor
   mut lr : Double
   mut state : TrainingBuffers
+  mut key : RandomKey?
 }
 
 ///|
@@ -32,11 +33,15 @@ fn initial_control(
   step : Int32,
   scale : Double,
   good : Int32,
+  key : RandomKey?,
 ) -> MetalHandle raise TensorError {
   let words = FixedArray::make(CONTROL_WORDS, (0 : Float))
   words[0] = Float::from_double(scale)
   words[1] = Float::reinterpret_from_uint(step.reinterpret_as_uint())
   words[2] = Float::reinterpret_from_uint(good.reinterpret_as_uint())
+  if key is Some(k) {
+    k.store(words, KEY_OFFSET)
+  }
   let control = (driver.upload)(words, 0, words.length())
   guard (driver.valid)(control) else {
     raise DeviceError("Metal training state upload failed")
@@ -91,7 +96,8 @@ fn read_report(
 #internal(optim, "Use Optimizer::metal")
 pub fn metal_training(
   spec : ArrayView[Array[Dim]],
-  loss : (Array[Tensor]) -> Tensor raise TensorError,
+  index_spec : ArrayView[Array[Dim]],
+  loss : (Array[Tensor], Array[Indices]) -> Tensor raise TensorError,
   leaves : () -> Array[Tensor],
   slots : Array[Tensor],
   rule : MetalRule,
@@ -103,6 +109,7 @@ pub fn metal_training(
   interval~ : Int32,
   limit? : Double,
   autocast? : DType,
+  key? : RandomKey,
   capacity~ : Int32,
 ) -> MetalTraining raise TensorError {
   let params = leaves()
@@ -123,18 +130,29 @@ pub fn metal_training(
       raise InvalidArgument("incompatible optimizer slot")
     }
   }
-  let forward = DynamicPlan::create(contract, capacity, (shapes, _) => {
-    let samples = Array::makei(batch, i => zeros(shapes[i]))
-    samples.append(leaves())
-    let plan = capture(samples, xs => [loss(xs[:batch].to_owned())])
-    guard plan.input_shapes() == shapes else {
-      raise ShapeError("training parameter shapes changed during capture")
-    }
-    guard plan.output_shapes() == [[]] else {
-      raise GradientError("Metal training expects one scalar loss")
-    }
-    plan
-  })
+  let forward = DynamicPlan::create(
+    contract,
+    capacity,
+    signature => {
+      let samples = Array::makei(batch, i => zeros(signature.shapes[i]))
+      let grids : Array[Indices] = signature.index_shapes.map(shape => {
+        data: FixedArray::make(product(shape), 0),
+        layout: Layout::dense(shape),
+      })
+      samples.append(leaves())
+      let plan = capture_indexed(samples, grids, (xs, ids) => {
+        [loss(xs[:batch].to_owned(), ids)]
+      })
+      guard plan.input_shapes() == signature.shapes else {
+        raise ShapeError("training parameter shapes changed during capture")
+      }
+      guard plan.output_shapes() == [[]] else {
+        raise GradientError("Metal training expects one scalar loss")
+      }
+      plan
+    },
+    index_spec~,
+  )
   let indices = Array::makei(n, i => batch + i)
   let joint = forward.with_gradients(indices, seed=[])
   let program = match autocast {
@@ -142,13 +160,14 @@ pub fn metal_training(
     None => joint
   }
   let driver = require_metal()
-  let control = initial_control(driver, step, scale, good)
+  let control = initial_control(driver, step, scale, good, key)
   let values = (params + slots).map(x => x.detach().to_metal())
   {
     driver,
     config: { rule, decay, interval, limit, batch, params: n, },
     program,
     state: { values, control, },
+    key,
     rate: scalar(lr).to_metal(),
     lr,
   }
@@ -161,6 +180,12 @@ pub fn MetalTraining::stats(self : MetalTraining) -> CacheStats {
 }
 
 ///|
+#internal(optim, "Use MetalTrainer::random_key")
+pub fn MetalTraining::random_key(self : MetalTraining) -> RandomKey? {
+  self.key
+}
+
+///|
 #internal(optim, "Use MetalTrainer::parameters")
 pub fn MetalTraining::values(self : MetalTraining) -> Array[MetalTensor] {
   self.state.values.copy()
@@ -170,6 +195,7 @@ pub fn MetalTraining::values(self : MetalTraining) -> Array[MetalTensor] {
 fn MetalTraining::prepare(
   self : MetalTraining,
   batch : Array[MetalTensor],
+  indices : Array[MetalIndices],
 ) -> TrainingPlan raise TensorError {
   guard batch.length() == self.config.batch else {
     raise InvalidArgument("wrong number of training inputs")
@@ -184,7 +210,14 @@ fn MetalTraining::prepare(
     shapes.push(p.shape)
   }
   shapes.push([])
-  self.program.lookup(shapes).training(self.driver, self.config)
+  let entry = self.program.lookup(
+    shapes,
+    index_shapes=indices.map(x => x.shape),
+  )
+  entry.plan.check_key(self.key)
+  let plan = entry.training(self.driver, self.config)
+  entry.plan.check_indices(indices, plan.index_limits)
+  plan
 }
 
 ///|
@@ -195,10 +228,14 @@ fn MetalTraining::prepare(
 pub fn MetalTraining::run(
   self : MetalTraining,
   batches : ArrayView[Array[MetalTensor]],
+  indices~ : ArrayView[Array[MetalIndices]] = [],
   lr~ : Double,
 ) -> TrainingReport raise TensorError {
   capture_forbidden("Metal training during capture")
   guard !batches.is_empty() else { raise InvalidArgument("empty training run") }
+  guard indices.is_empty() || indices.length() == batches.length() else {
+    raise InvalidArgument("expected one group of index inputs per batch")
+  }
   if lr != self.lr {
     self.rate = scalar(lr).to_metal()
     self.lr = lr
@@ -214,10 +251,15 @@ pub fn MetalTraining::run(
   let scratch = []
   let destinations = []
   let mut candidate = self.state
+  let mut draws = 0UL
   for i, inputs in batches {
     // Snapshot bindings before a cache miss may call user code.
     let batch = inputs.copy()
-    let plan = self.prepare(batch)
+    let grids = if indices.is_empty() { [] } else { indices[i].copy() }
+    let plan = self.prepare(batch, grids)
+    if plan.stochastic {
+      draws += 1UL
+    }
     if pending.length() >= TRAIN_IN_FLIGHT {
       self.driver.finish(pending.remove(0))
     }
@@ -231,6 +273,7 @@ pub fn MetalTraining::run(
     let cmd = plan.submit(
       self.driver,
       batch,
+      grids,
       candidate,
       next,
       scratch,
@@ -244,5 +287,8 @@ pub fn MetalTraining::run(
   }
   let report = read_report(self.driver, candidate.control, self.config.limit)
   self.state = candidate
+  // A skipped scaled update still consumed its random draws. A hard
+  // failure returned above and publishes neither control nor key.
+  self.key = self.key.map(key => key.advance(by=draws))
   report
 }

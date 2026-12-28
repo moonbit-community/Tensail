@@ -4,6 +4,8 @@
 struct Graph {
   nodes : Array[Instruction]
   inputs : Array[Int32]
+  index_shapes : Array[Array[Int32]]
+  mut sites : Int32
 }
 
 ///|
@@ -24,6 +26,7 @@ priv struct Instruction {
 priv enum Operation {
   Input
   Fill(Double)
+  Random(Int32, Draw)
   Reshape(copy~ : Bool)
   Contiguous
   Detach
@@ -31,10 +34,16 @@ priv enum Operation {
   Permute(Array[Int32])
   Slice(AxisSlice)
   ScatterSlice(AxisSlice)
+  Gather(Indexing)
+  Scatter(Indexing)
   Map(Pointwise)
   Zip(Binary)
   Pack(Half)
   Matmul(GemmShape)
+  Convolve(Conv2d, ConvResult)
+  Patches(Window, Window, Bool)
+  Pooling(Window, Window, Pool)
+  PoolGrad(Window, Window, Pool)
   Affine(GemmShape)
   Sum(axes~ : Array[Int32], keepdim~ : Bool, mean~ : Bool)
   Softmax(Normalization)
@@ -63,7 +72,7 @@ priv enum Pointwise {
 ///|
 /// Start an independent graph. A graph can be extended after compilation.
 pub fn Graph::Graph() -> Graph {
-  { nodes: [], inputs: [], }
+  { nodes: [], inputs: [], index_shapes: [], sites: 0, }
 }
 
 ///|

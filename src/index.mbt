@@ -1,5 +1,5 @@
 ///|
-/// Integer coordinates are kept separate from floating values and the graph.
+/// Integer coordinates have their own storage and never carry gradients.
 struct Indices {
   data : FixedArray[Int32]
   layout : Layout
@@ -54,7 +54,7 @@ pub fn Indices::reshape(
   shape : ArrayView[Int32],
 ) -> Indices raise TensorError {
   let dims = inferred_shape(shape, self.numel())
-  match self.layout.reshape_view(dims) {
+  let result : Indices = match self.layout.reshape_view(dims) {
     Some(layout) => { ..self, layout, }
     None =>
       {
@@ -64,6 +64,10 @@ pub fn Indices::reshape(
         layout: Layout::dense(dims),
       }
   }
+  if recording.val is Some(r) && r.index(self) is Some(ids) {
+    r.indices.push((result, ids.reshape(dims)))
+  }
+  result
 }
 
 ///|
@@ -73,7 +77,33 @@ pub fn Indices::broadcast_to(
   shape : ArrayView[Int32],
 ) -> Indices raise TensorError {
   ignore(checked_numel(shape))
-  { ..self, layout: self.layout.expand(shape.to_owned()), }
+  let layout = self.layout.expand(shape.to_owned())
+  // Expansion from a singleton to a zero extent has no logical indices.
+  let result = if layout.len == 0 {
+    indices([], layout.shape)
+  } else {
+    { ..self, layout, }
+  }
+  if recording.val is Some(r) && r.index(self) is Some(ids) {
+    r.indices.push((result, ids.broadcast_to(shape)))
+  }
+  result
+}
+
+///|
+fn check_grid(
+  source : Array[Int32],
+  axis : Int32,
+  shape : Array[Int32],
+) -> Unit raise TensorError {
+  guard source.length() == shape.length() else {
+    raise ShapeError("indices and input must have equal rank")
+  }
+  for i, d in shape {
+    guard i == axis || d <= source[i] else {
+      raise ShapeError("indices exceed input size at axis \{i}")
+    }
+  }
 }
 
 ///|
@@ -84,14 +114,7 @@ fn Layout::index_grid(
   axis : Int32,
   ids : Indices,
 ) -> Layout raise TensorError {
-  guard self.shape.length() == ids.layout.shape.length() else {
-    raise ShapeError("indices and input must have equal rank")
-  }
-  for i, d in ids.layout.shape {
-    guard i == axis || d <= self.shape[i] else {
-      raise ShapeError("indices exceed input size at axis \{i}")
-    }
-  }
+  check_grid(self.shape, axis, ids.layout.shape)
   let n = self.shape[axis]
   for id in ids.data {
     guard id >= 0 && id < n else {
@@ -147,6 +170,10 @@ pub fn Tensor::gather(
   axis : Int32,
   ids : Indices,
 ) -> Tensor raise TensorError {
+  if recording.val is Some(r) {
+    let expr = r.require(self).gather(axis, r.require_indices(ids))
+    return r.placeholder(expr)
+  }
   let a = axis_index(axis, self.rank())
   let grid = self.layout.index_grid(a, ids)
   let pitch = self.layout.strides[a]
@@ -167,6 +194,12 @@ pub fn Tensor::scatter_add(
   ids : Indices,
   values : Tensor,
 ) -> Tensor raise TensorError {
+  if recording.val is Some(r) {
+    let expr = r
+      .require(self)
+      .scatter_add(axis, r.require_indices(ids), r.require(values))
+    return r.placeholder(expr)
+  }
   check_dtype(self, values)
   let a = axis_index(axis, self.rank())
   guard ids.layout.shape == values.layout.shape else {
@@ -193,6 +226,7 @@ pub fn Tensor::index_select(
   axis : Int32,
   items : ArrayView[Int32],
 ) -> Tensor raise TensorError {
+  capture_forbidden("use take with an index input during capture")
   let a = axis_index(axis, self.rank())
   let shape = self.shape()
   shape[a] = items.length()
@@ -227,17 +261,74 @@ pub fn Tensor::index_select(
 }
 
 ///|
+/// Select the same slices at every other coordinate. The index shape
+/// replaces the selected axis, including when it is a scalar.
+pub fn Tensor::take(
+  self : Tensor,
+  axis : Int32,
+  ids : Indices,
+) -> Tensor raise TensorError {
+  if recording.val is Some(r) {
+    let expr = r.require(self).take(axis, r.require_indices(ids))
+    return r.placeholder(expr)
+  }
+  let axis = axis_index(axis, self.rank())
+  let shape = take_shape(self.layout.shape, axis, ids.layout.shape)
+  self.index_select(axis, ids.to_array()).reshape(shape)
+}
+
+///|
 /// Look up rows in a [vocabulary, channels] matrix. The result appends the
-/// channel dimension to the index shape.
+/// channel dimension to the index shape. A padding row is still read but
+/// receives no gradient. Frequency scaling averages repeated contributions.
 pub fn Tensor::embedding(
   self : Tensor,
   ids : Indices,
+  padding_idx? : Int32,
+  scale_grad_by_freq~ : Bool = false,
 ) -> Tensor raise TensorError {
   guard self.rank() == 2 else {
     raise ShapeError("embedding weights must be a matrix")
   }
-  let shape = ids.shape()
-  shape.push(self.layout.shape[1])
-  ignore(checked_numel(shape))
-  self.index_select(0, ids.to_array()).reshape(shape)
+  if recording.val is Some(r) {
+    let expr = r
+      .require(self)
+      .embedding(r.require_indices(ids), padding_idx?, scale_grad_by_freq~)
+    return r.placeholder(expr)
+  }
+  if padding_idx is None && !scale_grad_by_freq {
+    return self.take(0, ids)
+  }
+  let shape = self.layout.shape
+  let pad = padding_idx.map(i => index_at(i, shape[0]))
+  self
+  .detach()
+  .take(0, ids)
+  .with_parent(self, g => {
+    let sum = embedding_sum(shape, ids, g, pad)
+    if !scale_grad_by_freq {
+      return sum
+    }
+    let ones = allocate_filled(ids.layout.shape + [1], 1, dtype=g.dtype())
+    let counts = embedding_sum([shape[0], 1], ids, ones, None)
+    sum.div(counts.clamp(1, @int.MAX_VALUE.to_double()))
+  })
+}
+
+///|
+fn embedding_sum(
+  shape : Array[Int32],
+  ids : Indices,
+  g : Tensor,
+  pad : Int32?,
+) -> Tensor raise TensorError {
+  let grad = allocate_filled(shape, 0, dtype=g.dtype())
+  let grid = ids.reshape([ids.numel(), 1]).broadcast_to([ids.numel(), shape[1]])
+  scatter_into(grad, 0, grid, g.reshape(grid.layout.shape))
+  if pad is Some(row) {
+    for j in 0..<shape[1] {
+      grad.buf.write(row * shape[1] + j, 0)
+    }
+  }
+  grad
 }

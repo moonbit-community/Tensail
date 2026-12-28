@@ -31,11 +31,22 @@ priv enum DevicePlan {
 }
 
 ///|
+/// Integer and floating arguments have separate positional spaces, but
+/// share dimension symbols and must specialize together.
+priv struct Signature {
+  shapes : Array[Array[Int32]]
+  index_shapes : Array[Array[Int32]]
+  samples : ArrayView[Tensor]?
+  grids : ArrayView[Indices]
+}
+
+///|
 /// Cache concrete plans, never input tensors or in-flight device buffers.
 /// Build callbacks are synchronous and must depend only on input shapes.
 struct DynamicPlan {
   spec : Array[Array[Dim]]
-  build : (Array[Array[Int32]], ArrayView[Tensor]?) -> Plan raise TensorError
+  index_spec : Array[Array[Dim]]
+  build : (Signature) -> Plan raise TensorError
   capacity : Int32
   entries : Array[Specialization]
   mut building : Bool
@@ -81,14 +92,16 @@ fn validate_spec(spec : ArrayView[Array[Dim]]) -> Unit raise TensorError {
 fn DynamicPlan::create(
   spec : ArrayView[Array[Dim]],
   capacity : Int32,
-  build : (Array[Array[Int32]], ArrayView[Tensor]?) -> Plan raise TensorError,
+  build : (Signature) -> Plan raise TensorError,
+  index_spec~ : ArrayView[Array[Dim]] = [],
 ) -> DynamicPlan raise TensorError {
   guard capacity > 0 else {
     raise InvalidArgument("plan cache capacity must be positive")
   }
-  validate_spec(spec)
+  validate_spec(spec.to_owned() + index_spec.to_owned())
   {
     spec: Array::makei(spec.length(), i => spec[i].copy()),
+    index_spec: Array::makei(index_spec.length(), i => index_spec[i].copy()),
     capacity,
     build,
     building: false,
@@ -107,15 +120,36 @@ pub fn DynamicPlan::DynamicPlan(
   build : (Graph, Array[Expr]) -> Array[Expr] raise TensorError,
   capacity~ : Int32 = 8,
 ) -> DynamicPlan raise TensorError {
-  DynamicPlan::create(spec, capacity, (shapes, _) => {
-    let graph = Graph()
-    let inputs = shapes.map(s => graph.input(s))
-    let outputs = build(graph, inputs)
-    guard graph.inputs.length() == shapes.length() else {
-      raise InvalidArgument("declare all dynamic inputs in the shape contract")
-    }
-    graph.compile(outputs)
-  })
+  DynamicPlan::indexed(spec, [], (graph, xs, _) => build(graph, xs), capacity~)
+}
+
+///|
+/// Specialize symbolic floating and integer arguments together. Equal
+/// dimension names are checked across both sets of inputs.
+pub fn DynamicPlan::indexed(
+  spec : ArrayView[Array[Dim]],
+  index_spec : ArrayView[Array[Dim]],
+  build : (Graph, Array[Expr], Array[IndexExpr]) -> Array[Expr] raise TensorError,
+  capacity~ : Int32 = 8,
+) -> DynamicPlan raise TensorError {
+  DynamicPlan::create(
+    spec,
+    capacity,
+    signature => {
+      let graph = Graph()
+      let inputs = signature.shapes.map(s => graph.input(s))
+      let indices = signature.index_shapes.map(s => graph.index_input(s))
+      let outputs = build(graph, inputs, indices)
+      guard graph.inputs.length() == signature.shapes.length() &&
+        graph.index_shapes.length() == signature.index_shapes.length() else {
+        raise InvalidArgument(
+          "declare all dynamic inputs in the shape contract",
+        )
+      }
+      graph.compile(outputs)
+    },
+    index_spec~,
+  )
 }
 
 ///|
@@ -140,17 +174,17 @@ pub fn DynamicPlan::stats(self : DynamicPlan) -> CacheStats {
 }
 
 ///|
-fn DynamicPlan::check_shapes(
-  self : DynamicPlan,
+fn check_shapes(
+  spec : Array[Array[Dim]],
   shapes : ArrayView[Array[Int32]],
+  values : Map[String, Int32],
 ) -> Unit raise TensorError {
-  let values : Map[String, Int32] = Map([])
   for i, shape in shapes {
-    guard shape.length() == self.spec[i].length() else {
+    guard shape.length() == spec[i].length() else {
       raise ShapeError("rank mismatch for input \{i}")
     }
     ignore(checked_numel(shape))
-    for j, dim in self.spec[i] {
+    for j, dim in spec[i] {
       let n = shape[j]
       let (lo, hi) = dim.bounds()
       guard n >= lo && n <= hi else {
@@ -175,7 +209,9 @@ fn DynamicPlan::check_shapes(
 fn DynamicPlan::lookup(
   self : DynamicPlan,
   shapes : ArrayView[Array[Int32]],
+  index_shapes~ : ArrayView[Array[Int32]] = [],
   samples? : ArrayView[Tensor],
+  grids~ : ArrayView[Indices] = [],
 ) -> Specialization raise TensorError {
   guard !self.building else {
     raise InvalidArgument("recursive plan specialization")
@@ -183,6 +219,11 @@ fn DynamicPlan::lookup(
   guard shapes.length() == self.spec.length() else {
     raise InvalidArgument(
       "expected \{self.spec.length()} inputs, got \{shapes.length()}",
+    )
+  }
+  guard index_shapes.length() == self.index_spec.length() else {
+    raise InvalidArgument(
+      "expected \{self.index_spec.length()} index inputs, got \{index_shapes.length()}",
     )
   }
   // Most workloads repeat the previous shape. An exact match has already
@@ -196,7 +237,7 @@ fn DynamicPlan::lookup(
         break
       }
     }
-    if matches {
+    if matches && entry.plan.index_shapes[:] == index_shapes {
       entry.plan.check_precision(samples)
       self.hits += 1L
       if i != self.entries.length() - 1 {
@@ -205,12 +246,19 @@ fn DynamicPlan::lookup(
       return entry
     }
   }
-  self.check_shapes(shapes)
+  let values : Map[String, Int32] = Map([])
+  check_shapes(self.spec, shapes, values)
+  check_shapes(self.index_spec, index_shapes, values)
   self.building = true
   defer {
     self.building = false
   }
-  let plan = (self.build)(shapes.to_owned(), samples)
+  let plan = (self.build)({
+    shapes: shapes.to_owned(),
+    index_shapes: index_shapes.to_owned(),
+    samples,
+    grids,
+  })
   plan.check_precision(samples)
   // Publish only after shape inference, tracing and input validation succeed.
   let entry = { plan, device: None, }
@@ -228,8 +276,9 @@ fn DynamicPlan::lookup(
 pub fn DynamicPlan::specialize(
   self : DynamicPlan,
   shapes : ArrayView[Array[Int32]],
+  index_shapes~ : ArrayView[Array[Int32]] = [],
 ) -> Plan raise TensorError {
-  self.lookup(shapes).plan
+  self.lookup(shapes, index_shapes~).plan
 }
 
 ///|
@@ -238,12 +287,14 @@ pub fn DynamicPlan::specialize(
 pub fn DynamicPlan::prepare(
   self : DynamicPlan,
   inputs : ArrayView[Tensor],
+  indices~ : ArrayView[Indices] = [],
 ) -> Plan raise TensorError {
   let shapes = Array::makei(inputs.length(), i => {
     check_dtype(inputs[0], inputs[i])
     inputs[i].layout.shape
   })
-  self.lookup(shapes, samples=inputs).plan
+  let index_shapes = Array::makei(indices.length(), i => indices[i].layout.shape)
+  self.lookup(shapes, index_shapes~, samples=inputs, grids=indices).plan
 }
 
 ///|
@@ -251,9 +302,11 @@ pub fn DynamicPlan::prepare(
 pub fn DynamicPlan::run(
   self : DynamicPlan,
   inputs : ArrayView[Tensor],
+  indices~ : ArrayView[Indices] = [],
+  key? : RandomKey,
   fuse~ : Bool = true,
 ) -> Array[Tensor] raise TensorError {
-  self.prepare(inputs).run(inputs, fuse~)
+  self.prepare(inputs, indices~).run(inputs, indices~, key?, fuse~)
 }
 
 ///|
@@ -261,9 +314,10 @@ pub fn DynamicPlan::run(
 pub fn DynamicPlan::metal(
   self : DynamicPlan,
   shapes : ArrayView[Array[Int32]],
+  index_shapes~ : ArrayView[Array[Int32]] = [],
   compact~ : ArrayView[Int32] = [],
 ) -> MetalPlan raise TensorError {
-  let entry = self.lookup(shapes)
+  let entry = self.lookup(shapes, index_shapes~)
   if entry.device is Some(Replay(executable)) &&
     executable.requested[:] == compact {
     return executable

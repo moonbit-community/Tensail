@@ -27,9 +27,10 @@ pub struct MetalStep {
 type MetalTrainer
 pub fn MetalTrainer::loss_scale(Self) -> Double?
 pub fn MetalTrainer::parameters(Self) -> Array[@tensail.MetalTensor]
-pub fn MetalTrainer::run(Self, ArrayView[Array[@tensail.MetalTensor]]) -> MetalStep raise @tensail.TensorError
+pub fn MetalTrainer::random_key(Self) -> @tensail.RandomKey?
+pub fn MetalTrainer::run(Self, ArrayView[Array[@tensail.MetalTensor]], indices? : ArrayView[Array[@tensail.MetalIndices]]) -> MetalStep raise @tensail.TensorError
 pub fn MetalTrainer::stats(Self) -> @tensail.CacheStats
-pub fn MetalTrainer::step(Self, ArrayView[@tensail.MetalTensor]) -> MetalStep raise @tensail.TensorError
+pub fn MetalTrainer::step(Self, ArrayView[@tensail.MetalTensor], indices? : ArrayView[@tensail.MetalIndices]) -> MetalStep raise @tensail.TensorError
 pub fn MetalTrainer::step_count(Self) -> Int32
 pub fn MetalTrainer::sync(Self) -> Unit raise @tensail.TensorError
 
@@ -39,7 +40,8 @@ pub fn Optimizer::checkpoint(Self) -> Bytes raise @safetensors.FormatError
 pub fn Optimizer::enable_loss_scaling(Self, initial? : Double, growth_interval? : Int32) -> Unit raise @tensail.TensorError
 pub fn Optimizer::learning_rate(Self) -> Double
 pub fn Optimizer::loss_scale(Self) -> Double?
-pub fn Optimizer::metal(Self, ArrayView[Array[@tensail.Dim]], (Array[@tensail.Tensor]) -> @tensail.Tensor raise @tensail.TensorError, autocast? : @tensail.DType, max_norm? : Double, capacity? : Int32) -> MetalTrainer raise @tensail.TensorError
+pub fn Optimizer::metal(Self, ArrayView[Array[@tensail.Dim]], (Array[@tensail.Tensor]) -> @tensail.Tensor raise @tensail.TensorError, autocast? : @tensail.DType, key? : @tensail.RandomKey, max_norm? : Double, capacity? : Int32) -> MetalTrainer raise @tensail.TensorError
+pub fn Optimizer::metal_indexed(Self, ArrayView[Array[@tensail.Dim]], ArrayView[Array[@tensail.Dim]], (Array[@tensail.Tensor], Array[@tensail.Indices]) -> @tensail.Tensor raise @tensail.TensorError, autocast? : @tensail.DType, key? : @tensail.RandomKey, max_norm? : Double, capacity? : Int32) -> MetalTrainer raise @tensail.TensorError
 pub fn Optimizer::set_learning_rate(Self, Double) -> Unit raise @tensail.TensorError
 pub fn Optimizer::step(Self, @tensail.Gradients, max_norm? : Double) -> StepStats raise @tensail.TensorError
 pub fn Optimizer::step_count(Self) -> Int32

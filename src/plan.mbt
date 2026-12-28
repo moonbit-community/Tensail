@@ -4,6 +4,8 @@
 struct Plan {
   nodes : Array[Instruction]
   input_count : Int32
+  index_shapes : Array[Array[Int32]]
+  sites : Int32
   outputs : Array[Int32]
   uses : Array[Int32]
   mixed : Bool
@@ -59,6 +61,12 @@ fn Graph::snapshot(self : Graph, outputs : ArrayView[Expr]) -> Plan {
   {
     nodes,
     input_count: self.inputs.length(),
+    index_shapes: self.index_shapes.copy(),
+    sites: if nodes.any(n => n.op is Random(_)) {
+      self.sites
+    } else {
+      0
+    },
     uses: counts,
     mixed: nodes.any(n => n.op is Pack(_)),
     outputs: Array::makei(outputs.length(), i => ids[outputs[i].id]),
@@ -73,17 +81,32 @@ pub fn Graph::apply(
   self : Graph,
   plan : Plan,
   inputs : ArrayView[Expr],
+  indices~ : ArrayView[IndexExpr] = [],
 ) -> Array[Expr] raise TensorError {
   plan.check_count(inputs.length())
+  plan.check_index_count(indices.length())
+  for i, ids in indices {
+    self.check_indices(ids)
+    plan.check_index_shape(i, ids.view.shape)
+  }
   let ids = Array::makei(inputs.length(), i => {
     self.check_owner(inputs[i])
     plan.check_input(i, inputs[i].dims())
     inputs[i].id
   })
+  // Sites are local to an invocation, shared by forward and backward.
+  // Rebase a whole block at once so a second apply has disjoint draws.
+  let base = self.reserve_sites(plan.sites)
   for i in plan.input_count..<plan.nodes.length() {
     let node = plan.nodes[i]
     let args = node.args.map(arg => ids[arg])
-    ids.push(self.record(node.op, args, node.shape).id)
+    let op = match node.op {
+      Gather(spec) => Gather(spec.bind(indices))
+      Scatter(spec) => Scatter(spec.bind(indices))
+      Random(site, draw) => Random(base + site, draw)
+      _ => node.op
+    }
+    ids.push(self.record(op, args, node.shape).id)
   }
   plan.outputs.map(id => { graph: self, id: ids[id], })
 }
@@ -164,6 +187,8 @@ fn Instruction::eval(
   self : Instruction,
   values : Array[Tensor?],
   dtype : DType,
+  indices : ArrayView[Indices],
+  key : RandomKey?,
 ) -> Tensor raise TensorError {
   fn arg(i : Int32) -> Tensor {
     values[self.args[i]].unwrap()
@@ -171,6 +196,18 @@ fn Instruction::eval(
   match self.op {
     Input => abort("input in plan body")
     Fill(value) => full(self.shape, value, dtype~)
+    Random(site, draw) =>
+      draw.sample(
+        key.unwrap(),
+        site,
+        self.shape,
+        dtype,
+        if self.args.is_empty() {
+          None
+        } else {
+          Some(arg(0))
+        },
+      )
     Reshape(copy~) => arg(0).do_reshape(self.shape, copy~)
     Contiguous => arg(0).contiguous()
     Detach => arg(0).detach()
@@ -178,9 +215,44 @@ fn Instruction::eval(
     Permute(order) => arg(0).permute(order)
     Slice(slice) => arg(0).slice_view(slice)
     ScatterSlice(slice) => slice.scatter(arg(0), self.shape)
+    Gather(spec) => {
+      let ids = spec.ids.resolve(indices)
+      match spec.mode {
+        Grid => arg(0).gather(spec.axis, ids)
+        Select => arg(0).take(spec.axis, ids)
+        Lookup(pad, scale) =>
+          arg(0).embedding(ids, padding_idx?=pad, scale_grad_by_freq=scale)
+      }
+    }
+    Scatter(spec) => {
+      if spec.mode is Lookup(pad, _) {
+        return embedding_sum(self.shape, spec.ids.resolve(indices), arg(0), pad)
+      }
+      let base = if self.args.length() == 1 {
+        zeros(self.shape, dtype~)
+      } else {
+        arg(1)
+      }
+      let ids = spec.grid(self.shape).resolve(indices)
+      base.scatter_add(spec.axis, ids, arg(0).reshape(ids.layout.shape))
+    }
     Map(op) => op.eval(arg(0))
     Zip(op) => arg(0).binary(arg(1), op)
     Pack(kind) => arg(0).round_operand(kind)
+    Convolve(spec, result) => spec.eval(result, arg(0), arg(1))
+    Patches(h, w, fold) => arg(0).patches(h, w, fold)
+    Pooling(h, w, op) => arg(0).pooled(self.shape, h, w, op)
+    PoolGrad(h, w, op) => {
+      let g = arg(0)
+      let winners = if op is Maximum {
+        let positions = FixedArray::make(g.numel(), 0)
+        ignore(pool_apply(arg(1), g.layout.shape, h, w, op, false, positions))
+        positions
+      } else {
+        []
+      }
+      pool_apply(g, self.shape, h, w, op, true, winners)
+    }
     Affine(dims) => {
       let a = if dims.ta { arg(0).t() } else { arg(0) }
       let w = if dims.tb { arg(1) } else { arg(1).t() }
@@ -207,10 +279,17 @@ fn Instruction::eval(
 pub fn Plan::run(
   self : Plan,
   inputs : ArrayView[Tensor],
+  indices~ : ArrayView[Indices] = [],
+  key? : RandomKey,
   fuse~ : Bool = true,
 ) -> Array[Tensor] raise TensorError {
   capture_forbidden("compose existing plans with Graph::apply")
   self.check_count(inputs.length())
+  self.check_key(key)
+  self.check_index_count(indices.length())
+  for i, ids in indices {
+    self.check_index_shape(i, ids.layout.shape)
+  }
   let values = Array::make(self.nodes.length(), None)
   let mut tracking = false
   for i, x in inputs {
@@ -228,7 +307,7 @@ pub fn Plan::run(
     let end = if tile { self.chain_end(i) } else { i }
     values[end] = Some(
       if i == end {
-        self.nodes[i].eval(values, dtype)
+        self.nodes[i].eval(values, dtype, indices, key)
       } else {
         run_chain(self.nodes[i:end + 1], values, dtype)
       },

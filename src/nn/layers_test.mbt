@@ -106,3 +106,22 @@ test "convolutional feature extractor sends gradients through both pooling layer
     assert_true(g.get(p.value()).norm_value() > 0)
   }
 }
+
+///|
+test "padding initializes to zero, reads assigned values, and receives no embedding gradient" {
+  let layer = @nn.Embedding(
+    5,
+    2,
+    padding_idx=-1,
+    scale_grad_by_freq=true,
+    rng=@tensail.generator(7UL),
+  )
+  let ids = @tensail.indices([4, 2, 2], [3])
+  assert_eq(layer.forward(ids, Eval).select(0, 0).to_array(), [0, 0])
+  layer.weight.assign(@tensail.ones([5, 2]))
+  let y = layer.forward(ids, Train)
+  assert_eq(y.to_array(), [1, 1, 1, 1, 1, 1])
+  assert_eq(y.sum().backward().get(layer.weight.value()).to_array(), [
+    0, 0, 0, 0, 1, 1, 0, 0, 0, 0,
+  ])
+}

@@ -25,6 +25,7 @@ struct Optimizer {
   params : Array[Parameter]
   masters : Map[Int32, Master]
   mut scaling : Scaling?
+  mut random_key : @tensail.RandomKey?
   mut rule : Rule
   mut count : Int32
   mut lr : Double
@@ -100,6 +101,7 @@ pub fn sgd(
     params: params.to_owned(),
     masters: Map([]),
     scaling: None,
+    random_key: None,
     rule: Sgd(momentum~, nesterov~, velocity~),
     count: 0,
     lr,
@@ -131,6 +133,7 @@ fn adaptive(
     params: params.to_owned(),
     masters: Map([]),
     scaling: None,
+    random_key: None,
     rule,
     count: 0,
     lr,

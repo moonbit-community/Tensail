@@ -86,8 +86,14 @@ pub fn nll_loss(
     )
   }
   shape.push(1)
-  let loss = log_probs.gather(-1, targets.reshape(shape)).squeeze(axis=-1).neg()
-  reduce_loss(loss, reduction)
+  // Keep the singleton axis for a full reduction. This lets the indexed
+  // load, negation and reduction share one iteration domain.
+  let loss = log_probs.gather(-1, targets.reshape(shape)).neg()
+  if reduction == Unreduced {
+    loss.squeeze(axis=-1)
+  } else {
+    reduce_loss(loss, reduction)
+  }
 }
 
 ///|
@@ -102,10 +108,11 @@ pub fn cross_entropy(
     raise @tensail.InvalidArgument("label smoothing must lie in [0, 1]")
   }
   let log_probs = logits.log_softmax()
+  if label_smoothing == 0.0 {
+    return nll_loss(log_probs, targets, reduction~)
+  }
   let hard = nll_loss(log_probs, targets, reduction=Unreduced)
-  let loss = if label_smoothing == 0.0 {
-    hard
-  } else if label_smoothing == 1.0 {
+  let loss = if label_smoothing == 1.0 {
     // A hard label with zero mass may have infinite loss. Avoid 0 * infinity.
     log_probs.mean(axis=-1).neg()
   } else {
@@ -119,7 +126,7 @@ pub fn cross_entropy(
 ///|
 /// Class-last cross entropy for finite logits and dense probability
 /// targets of the same shape. Each target row should sum to one.
-/// Use Indices::one_hot outside capture to prepare hard labels.
+/// Integer labels can be passed directly to cross_entropy.
 pub fn cross_entropy_probs(
   logits : Tensor,
   targets : Tensor,

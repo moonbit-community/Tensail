@@ -228,10 +228,9 @@ When rebinding a plan to a new precision, constants follow the inputs.
 Pass trainable values as arguments so they keep their identity.
 Branching on input dimensions works because the full signature is checked
 on every reuse. Reading tensor data, dtype, strides or tracking status,
-explicit casts, training dropout and unsupported dependencies can cause
+explicit casts and unsupported dependencies can cause
 `CaptureError`. Ordinary host effects and mutable closure state cannot be
-tracked or rolled back. For stochastic layers, supply externally sampled
-tensors as explicit arguments. The recorder holds one synchronous scope
+tracked or rolled back. The recorder holds one synchronous scope
 per runtime and rejects nested capture.
 
 `prepare` performs an eager trace on the first visit to a signature. It
@@ -253,9 +252,55 @@ test "resolve and differentiate a symbolic batch without sample tensors" {
 }
 ```
 
+## Index inputs and replay keys
+
+`capture_indexed` records independent floating and integer arguments.
+Use the callback's index arguments, even when two sample grids have the
+same contents. The grids participate in shape checks and stay out of
+the gradient list. `take(axis, ids)` replaces the axis by the index shape.
+`gather` and `scatter_add` use a same-rank grid. Duplicate destinations
+accumulate in logical order. Use `Graph::index_input` in symbolic code.
+
+```mbt check
+///|
+test "sample token IDs and replay a stochastic embedding block" {
+  let key = @tensail.RandomKey(42UL)
+  let ids = key.randint([2, 4], 16)
+  let table = @tensail.ones([16, 5])
+  let plan = @tensail.capture_indexed([table], [ids], (xs, grids) => {
+    [xs[0].embedding(grids[0]).dropout(0.5).mean(axis=1)]
+  })
+  let y = plan.run([table], indices=[ids], key~)[0]
+  assert_eq(y.shape(), [2, 5])
+  if @tensail.metal_metrics() is Some(_) {
+    let gpu = plan.metal()
+    let tokens = key.randint_metal([2, 4], 16)
+    let result = gpu.run([table.to_metal()], indices=[tokens], key~)
+    assert_eq(result[0].download().to_array(), y.to_array())
+  }
+}
+```
+
+Use `DynamicPlan::capture_indexed` or `DynamicPlan::indexed` for changing
+shapes. Dimension names apply across both lists. Pass `indices=` to
+`prepare` or `run` and `index_shapes=` to `specialize` or `metal`.
+An uploaded grid retains its exact Int32 bounds. Device-generated grids
+carry a conservative range. A grid from `logits.argmax(axis=-1)` can
+index a table with at least as many rows as the logits have classes.
+`argmin`, `argmax`, `topk`, `sort` and `argsort` are standalone operations
+on `MetalTensor`. They wait for completion and leave outputs on the GPU.
+
+Each replay with `rand`, `randn` or active dropout needs a `RandomKey`.
+Reusing the key reproduces the draws. Use `key.advance()` for a new
+invocation. A joint backward recomputes the forward mask. Capture leaves
+the eager generator untouched. Omit `rng` and `requires_grad=true` when
+capturing `rand` or `randn`. Integer samples use a separate counter range.
+Weighted categorical sampling with `multinomial` remains eager. Sample
+before capture and pass the resulting grid as an index input.
+
 ## Precision policy
 
-`plan.autocast(F16)` and `plan.autocast(BF16)` round matrix operands and
+`plan.autocast(F16)` and `plan.autocast(BF16)` round matrix and convolution operands and
 use Float32 inputs, accumulation and results. Bias, residuals, reductions
 and normalization stay wide. The original plan is unchanged. A compact
 tensor created with `x.cast(BF16)` instead changes its physical storage.
@@ -264,7 +309,7 @@ tensor created with `x.cast(BF16)` instead changes its physical storage.
   with a straight-through derivative for rounding. The incoming cotangent
   stays wide. The opposite operand retains its rounded forward value.
 - `plan.with_gradients([0]).autocast(F16)` also rounds operands of backward
-  matrix products. Gradients are appended in the requested input order.
+  matrix products and convolutions. Gradients are appended in the requested input order.
   See the [training example](optim/README.mbt.md#mixed-precision-training).
 - For a manual seed, pass `seed=true` on a fixed plan or a seed shape
   contract on a dynamic plan. The seed is always the last positional input

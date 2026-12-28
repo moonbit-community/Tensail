@@ -26,10 +26,14 @@ const TRAIN_CONTROL : String =
   #|    float loss, peak, factor, clip;
   #|    atomic_uint errors;
   #|    float rate, correction, clipped_peak;
+  #|    uint seed_lo, seed_hi, counter_lo, counter_hi;
   #|};
 
 ///|
-const CONTROL_WORDS : Int32 = 11
+const KEY_OFFSET : Int32 = 11
+
+///|
+const CONTROL_WORDS : Int32 = KEY_OFFSET + 4
 
 ///|
 const TRAIN_OVERFLOW : UInt32 = 1U
@@ -64,7 +68,9 @@ fn MetalRule::control_shader(
   chunks : Int32,
   interval : Int32,
   limit : Double?,
+  stochastic : Bool,
 ) -> Shader {
+  let advance = if stochastic { 1 } else { 0 }
   let threads = row_threads(chunks)
   let clip = match limit {
     None => "out.clip = 1.0f;"
@@ -122,6 +128,10 @@ fn MetalRule::control_shader(
     $|    if (finite && !isfinite(loss)) errors |= \{TRAIN_BAD_LOSS}u;
     $|    atomic_store_explicit(&out.errors, errors, memory_order_relaxed);
     $|    out.step = prev.step + uint(finite);
+    $|    out.seed_lo = prev.seed_lo;
+    $|    out.seed_hi = prev.seed_hi;
+    $|    out.counter_lo = prev.counter_lo + \{advance}u;
+    $|    out.counter_hi = prev.counter_hi + uint(out.counter_lo < prev.counter_lo);
     $|    out.scale = prev.scale;
     $|    out.good = 0;
     $|    if (\{interval}u != 0u) {

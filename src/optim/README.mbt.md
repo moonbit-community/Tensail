@@ -92,7 +92,7 @@ Build and load the [optional macOS plugin](../../docs/backends.md).
 Start with Float32 parameters. The optimizer binds their current leaves by
 identity, including shared weights. Capture a scalar loss that reads those
 leaves inside the callback. Each input in the shape contract corresponds to
-one data tensor. Pass `autocast=F16` or `autocast=BF16` to narrow matrix
+one data tensor. Pass `autocast=F16` or `autocast=BF16` to narrow matrix and convolution
 operands in both directions, keeping master weights and moments in Float32.
 Nonzero optimizer coefficients and the initial loss scale must round to
 normal Float32 values. Metal can flush subnormal inputs and results to zero.
@@ -109,24 +109,29 @@ test "train a classifier without moving gradients back to the host" {
   ])
   let opt = @optim.adamw(model.parameters(), lr=0.05)
   opt.enable_loss_scaling(initial=128)
-  let trainer = opt.metal(
-    [[Symbol("B"), Fixed(2)], [Symbol("B"), Fixed(2)]],
-    xs => @nn.cross_entropy_probs(model.forward(xs[0], Train), xs[1]),
+  let trainer = opt.metal_indexed(
+    [[Symbol("B"), Fixed(2)]],
+    [[Symbol("B")]],
+    (xs, ids) => @nn.cross_entropy(model.forward(xs[0], Train), ids[0]),
     max_norm=1.0,
     autocast=F16,
   )
   let x = @tensail.tensor([0, 0, 0, 1, 1, 0, 1, 1], [4, 2])
   let labels = @tensail.indices([0, 1, 1, 0], [4])
-  let batch = [x.to_metal(), labels.one_hot(2).to_metal()]
-  let first = trainer.step(batch)
-  let last = trainer.run(Array::make(99, batch))
+  let batch = [x.to_metal()]
+  let targets = [labels.to_metal()]
+  let first = trainer.step(batch, indices=targets)
+  let last = trainer.run(
+    Array::make(99, batch),
+    indices=Array::make(99, targets),
+  )
   assert_true(last.loss < first.loss * 0.1)
   assert_eq(trainer.step_count(), 100)
   // Evaluate the latest device weights before publishing the host model.
   let eval = @nn.compile(model, [Symbol("B"), Fixed(2)])
   let predict = eval.prepare(x).metal()
   let scores = predict.run([batch[0]] + trainer.parameters())[0]
-  assert_eq(scores.download().argmax(axis=-1).to_array(), labels.to_array())
+  assert_eq(scores.argmax(axis=-1).download().to_array(), labels.to_array())
   trainer.sync()
   assert_eq(opt.step_count(), 100)
   let logits = model.forward(x, Eval)
@@ -138,11 +143,15 @@ test "train a classifier without moving gradients back to the host" {
 
 - The callback runs once per new shape on host samples. Use pure tensor
   operations and branch only on shapes. Keep the network structure fixed.
-  A missing parameter gradient is an error. For classification, prepare
-  one-hot targets before capture or pass dense target probabilities.
-  `mse_loss`, `l1_loss`, `huber_loss` and `binary_cross_entropy_with_logits`
-  also support capture. Nonzero training dropout, host indexing and
-  arbitrary callbacks are outside the captured subset.
+  A missing parameter gradient is an error. Use `metal` for floating
+  inputs only. The two contracts in `metal_indexed` describe floating
+  data and integer grids respectively. For an embedding trained on
+  tokens and class IDs alone, pass `[]` as the first contract and one
+  empty data array per batch. Arbitrary host reads remain unsupported.
+- Supply `key=@tensail.RandomKey(seed)` when capturing active dropout,
+  `rand` or `randn`. The trainer advances its key once per stochastic
+  batch, even on a scaled overflow. Hard failures roll back the key.
+  `trainer.random_key()` reports the next key.
 - `step(batch)` runs once. `run(batches)` accepts a nonempty group, possibly
   with different batch sizes. It queues one command buffer per batch and
   reads a single 32-byte report at the end. Both return the last batch's
@@ -152,12 +161,13 @@ test "train a classifier without moving gradients back to the host" {
   batch was skipped. Other errors roll back the entire call.
 - Use `trainer.parameters()` to obtain device snapshots for another plan.
   The example passes them to a Float32 evaluation plan with the same
-  parameter order as the optimizer. Only the class scores are downloaded.
+  parameter order as the optimizer. Only predicted class IDs are downloaded.
   Use `trainer.stats()` to inspect the shape cache. A learning rate change
   via `opt.set_learning_rate(...)` takes effect at the next call.
 - Call **`trainer.sync()` before host evaluation or checkpointing**. It
-  publishes weights, moments, the scaler and step count to the original
+  publishes weights, moments, the scaler, key and step count to the original
   objects. Until then the host optimizer and model retain the previous
   snapshot. A host update, external parameter assignment or scaler change
-  invalidates the session. After restoring a checkpoint, call `metal` on
-  the restored optimizer to start a new session.
+  invalidates the session. After restoring a checkpoint, call `metal` or
+  `metal_indexed` on the restored optimizer. Leave out `key` to continue
+  its saved sequence. An explicit key replaces it for the new session.

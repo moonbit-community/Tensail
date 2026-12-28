@@ -111,13 +111,12 @@ fn[T : Real] patch_kernel(
 }
 
 ///|
-fn Tensor::patches(
-  self : Tensor,
+fn patch_shape(
+  dims : Array[Int32],
   h : Window,
   w : Window,
   fold : Bool,
-) -> Tensor raise TensorError {
-  let dims = self.layout.shape
+) -> Array[Int32] raise TensorError {
   let area = checked_numel([h.kernel, w.kernel])
   let pixels = checked_numel([h.count, w.count])
   let channels = if fold {
@@ -135,12 +134,33 @@ fn Tensor::patches(
   } else {
     [n, packed, pixels]
   }
-  let length = checked_numel(shape)
-  if area == 1 && h.step == 1 && w.step == 1 && h.pad == 0 && w.pad == 0 {
+  ignore(checked_numel(shape))
+  shape
+}
+
+///|
+fn Window::pointwise(self : Window) -> Bool {
+  self.kernel == 1 && self.step == 1 && self.pad == 0
+}
+
+///|
+fn Tensor::patches(
+  self : Tensor,
+  h : Window,
+  w : Window,
+  fold : Bool,
+) -> Tensor raise TensorError {
+  let shape = patch_shape(self.layout.shape, h, w, fold)
+  if h.pointwise() && w.pointwise() {
     return self.reshape(shape)
   }
+  if recording.val is Some(r) {
+    let expr = r.graph.record(Patches(h, w, fold), [r.require(self).id], shape)
+    return r.placeholder(expr)
+  }
+  let length = product(shape)
   let x = self.contiguous()
-  let planes = n * channels
+  let planes = shape[0] * (if fold { shape[1] } else { self.layout.shape[1] })
   let offset = x.layout.offset
   let out = match x.buf {
     Singles(data) =>

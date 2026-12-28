@@ -94,6 +94,8 @@ fn Expr::pullback(
   let x : Expr = { graph: self.graph, id: node.args[0], }
   match node.op {
     Input | Fill(_) | Detach => abort("a leaf has no differentiable parent")
+    Random(_, Drop(_)) => self.graph.record(node.op, [g.id], g.dims())
+    Random(_) => abort("a random source has no differentiable parent")
     // Straight-through derivative of operand rounding. The opposite
     // operand in the matrix pullback is still the rounded forward value.
     Pack(_) => g
@@ -103,6 +105,13 @@ fn Expr::pullback(
     Permute(order) => g.reorder(inverse_order(order))
     Slice(slice) => self.graph.record(ScatterSlice(slice), [g.id], x.dims())
     ScatterSlice(slice) => g.slice_view(slice)
+    Gather(spec) => spec.pullback(g, x.dims())
+    Scatter(spec) =>
+      if index == 1 {
+        g
+      } else {
+        self.graph.record(Gather(spec), [g.id], x.dims())
+      }
     Map(op) => op.pullback(x, self, g)
     Zip(op) => {
       let b : Expr = { graph: self.graph, id: node.args[1], }
@@ -117,6 +126,18 @@ fn Expr::pullback(
       partial.sum_to(if index == 0 { x.dims() } else { b.dims() })
     }
     Affine(_) if index == 2 => g.sum_to(self.graph.nodes[node.args[2]].shape)
+    Convolve(spec, result) => {
+      let b : Expr = { graph: self.graph, id: node.args[1], }
+      spec.pullback(result, x, b, index, g)
+    }
+    Patches(h, w, fold) =>
+      self.graph.record(Patches(h, w, !fold), [g.id], x.dims())
+    Pooling(h, w, op) => {
+      let args = if op is Maximum { [g.id, x.id] } else { [g.id] }
+      self.graph.record(PoolGrad(h, w, op), args, x.dims())
+    }
+    PoolGrad(_) =>
+      raise GradientError("only first-order gradients are supported")
     Matmul(dims) | Affine(dims) => {
       let b : Expr = { graph: self.graph, id: node.args[1], }
       dims.pullback(x, b, index, g)
@@ -145,7 +166,13 @@ fn Expr::pullback(
       if self.dims().is_empty() {
         g.sub(g)
       } else if kind is LogProbabilities {
-        g.sub(self.exp().mul(g.sum(axis=-1, keepdim=true)))
+        let grad = self.graph.nodes[g.id]
+        let total : Expr = if grad.single_target() {
+          { graph: self.graph, id: grad.args[0], }
+        } else {
+          g.sum(axis=-1, keepdim=true)
+        }
+        g.sub(self.exp().mul(total))
       } else {
         self.mul(g.sub(g.mul(self).sum(axis=-1, keepdim=true)))
       }
@@ -250,7 +277,8 @@ pub fn Plan::with_gradients(
     }
     inputs[index]
   })
-  let values = graph.apply(self, inputs)
+  let indices = self.index_shapes.map(shape => graph.index_input(shape))
+  let values = graph.apply(self, inputs, indices~)
   let y = values[output]
   let cotangent = if seed { Some(graph.input(y.dims())) } else { None }
   values.append(graph.gradients(y, targets, seed?=cotangent))
@@ -275,16 +303,25 @@ pub fn DynamicPlan::with_gradients(
   let seeded = seed is Some(_)
   let indices = wrt.to_owned()
   let build = self.build
-  DynamicPlan::create(spec, self.capacity, (shapes, samples) => {
-    let forward = if seeded {
-      build(shapes[:n].to_owned(), samples.map(xs => xs[:n]))
-    } else {
-      build(shapes, samples)
-    }
-    let joint = forward.with_gradients(indices, output~, seed=seeded)
-    if seeded {
-      joint.check_input(n, shapes[n])
-    }
-    joint
-  })
+  DynamicPlan::create(
+    spec,
+    self.capacity,
+    signature => {
+      let forward = if seeded {
+        build({
+          ..signature,
+          shapes: signature.shapes[:n].to_owned(),
+          samples: signature.samples.map(xs => xs[:n]),
+        })
+      } else {
+        build(signature)
+      }
+      let joint = forward.with_gradients(indices, output~, seed=seeded)
+      if seeded {
+        joint.check_input(n, signature.shapes[n])
+      }
+      joint
+    },
+    index_spec=self.index_spec,
+  )
 }

@@ -1,12 +1,14 @@
 ///|
 /// Draw with replacement from each final-axis row of nonnegative weights.
 /// Each row must have finite values and positive total mass. The last axis
-/// in the result has size count. Sampling does not record gradients.
+/// in the result has size count. Sample before capture and pass the result
+/// as an index input. Sampling does not record gradients.
 pub fn Tensor::multinomial(
   self : Tensor,
   count : Int32,
   rng? : @random.Rand,
 ) -> Indices raise TensorError {
+  capture_forbidden("sample multinomial indices before capture")
   let width = self.size(-1)
   guard count > 0 && width > 0 else {
     raise InvalidArgument("sample and category counts must be positive")
@@ -71,6 +73,13 @@ pub fn Indices::one_hot(
   classes : Int32,
   dtype~ : DType = F32,
 ) -> Tensor raise TensorError {
+  if recording.val is Some(r) {
+    let expr = r.require_indices(self).one_hot(classes)
+    guard r.dtype() == dtype else {
+      raise CaptureError("one_hot precision differs from capture inputs")
+    }
+    return r.placeholder(expr)
+  }
   guard classes > 0 else { raise ShapeError("class count must be positive") }
   let out = allocate_filled(self.layout.shape + [classes], 0.0, dtype~)
   for i in 0..<self.numel() {

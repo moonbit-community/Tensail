@@ -46,8 +46,8 @@ pub impl Module for Activation
 
 type CompiledModule
 pub fn CompiledModule::clear_cache(Self) -> Unit
-pub fn CompiledModule::forward(Self, @tensail.Tensor) -> @tensail.Tensor raise @tensail.TensorError
-pub fn CompiledModule::forward_metal(Self, @tensail.MetalTensor) -> @tensail.MetalTensor raise @tensail.TensorError
+pub fn CompiledModule::forward(Self, @tensail.Tensor, key? : @tensail.RandomKey) -> @tensail.Tensor raise @tensail.TensorError
+pub fn CompiledModule::forward_metal(Self, @tensail.MetalTensor, key? : @tensail.RandomKey) -> @tensail.MetalTensor raise @tensail.TensorError
 pub fn CompiledModule::prepare(Self, @tensail.Tensor) -> @tensail.Plan raise @tensail.TensorError
 pub fn CompiledModule::stats(Self) -> @tensail.CacheStats
 
@@ -69,8 +69,10 @@ pub impl Module for Dropout
 
 pub struct Embedding {
   weight : Parameter
+  padding_idx : Int32?
+  scale_grad_by_freq : Bool
 }
-pub fn Embedding::Embedding(Int32, Int32, dtype? : @tensail.DType, rng? : @random.Rand) -> Self raise @tensail.TensorError
+pub fn Embedding::Embedding(Int32, Int32, padding_idx? : Int32, scale_grad_by_freq? : Bool, dtype? : @tensail.DType, rng? : @random.Rand) -> Self raise @tensail.TensorError
 pub fn Embedding::forward(Self, @tensail.Indices, Mode) -> @tensail.Tensor raise @tensail.TensorError
 pub fn Embedding::parameters(Self) -> Array[Parameter]
 

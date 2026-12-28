@@ -5,6 +5,8 @@ priv struct TrainingPlan {
   kernels : FixedArray[MetalHandle]
   capacities : Array[Int32]
   params : Int32
+  index_limits : Array[Int32?]
+  stochastic : Bool
 }
 
 ///|
@@ -27,14 +29,15 @@ fn Specialization::training(
   if self.device is Some(Train(executable)) {
     return executable
   }
-  let graph = self.plan.metal()
+  let graph = self.plan.compile_metal(true, [], training=true)
+  let stochastic = graph.plan.sites != 0
   let kernels = graph.kernels[:].to_owned()
   fn append(shader : Shader, slots : Array[Int32]) -> Unit raise TensorError {
     kernels.push(driver.kernel(shader, slots, kernels.length()))
   }
   let n = config.params
   let seed = config.batch + n
-  let parts = seed + 1 + graph.capacities.length()
+  let parts = seed + 1 + graph.capacities.length() + graph.index_limits.length()
   let moments = parts + 1
   let rate = moments + n * config.rule.moments()
   let control = rate + 1
@@ -70,13 +73,15 @@ fn Specialization::training(
     append(measure, norm)
     updates.push((sizes, args))
   }
-  append(config.rule.control_shader(chunks, config.interval, config.limit), [
-    parts,
-    graph.outputs[0],
-    seed,
-    rate,
-    control,
-  ])
+  append(
+    config.rule.control_shader(
+      chunks,
+      config.interval,
+      config.limit,
+      stochastic,
+    ),
+    [parts, graph.outputs[0], seed, rate, control],
+  )
   for (sizes, args) in updates {
     append(config.rule.update_shader(sizes, config.decay), args)
   }
@@ -84,6 +89,8 @@ fn Specialization::training(
     kernels: FixedArray::from_array(kernels),
     capacities: graph.capacities + [chunks * 2],
     params: n,
+    index_limits: graph.index_limits,
+    stochastic,
   }
   self.device = Some(Train(executable))
   executable
@@ -114,6 +121,7 @@ fn TrainingPlan::submit(
   self : TrainingPlan,
   driver : MetalDriver,
   batch : Array[MetalTensor],
+  indices : Array[MetalIndices],
   current : TrainingBuffers,
   next : TrainingBuffers,
   scratch : Array[(Int32, MetalHandle)],
@@ -127,6 +135,12 @@ fn TrainingPlan::submit(
   // A run can switch shapes. Grow only the affected slots. The native
   // command keeps a lease on the previous buffer until it completes.
   for i, size in self.capacities {
+    if i == self.capacities.length() - 1 {
+      // Index bindings follow the VJP's scratch space and precede the norm workspace.
+      for ids in indices {
+        slots.push(ids.data)
+      }
+    }
     if i == scratch.length() {
       scratch.push((size, driver.buffer(size)))
     } else if scratch[i].0 < size {

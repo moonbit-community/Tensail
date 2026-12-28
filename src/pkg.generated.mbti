@@ -17,6 +17,8 @@ pub fn broadcast_shapes(ArrayView[Int32], ArrayView[Int32]) -> Array[Int32] rais
 
 pub fn capture(ArrayView[Tensor], (Array[Tensor]) -> Array[Tensor] raise TensorError) -> Plan raise TensorError
 
+pub fn capture_indexed(ArrayView[Tensor], ArrayView[Indices], (Array[Tensor], Array[Indices]) -> Array[Tensor] raise TensorError) -> Plan raise TensorError
+
 pub fn cat(ArrayView[Tensor], axis? : Int32) -> Tensor raise TensorError
 
 pub fn causal_mask(Int32, Int32, diagonal? : Int32) -> Mask raise TensorError
@@ -47,7 +49,7 @@ pub fn metal_metrics() -> MetalMetrics?
 
 pub fn metal_stats() -> MetalStats?
 
-pub fn metal_training(ArrayView[Array[Dim]], (Array[Tensor]) -> Tensor raise TensorError, () -> Array[Tensor], Array[Tensor], MetalRule, lr~ : Double, decay~ : Double, step~ : Int32, scale~ : Double, good~ : Int32, interval~ : Int32, limit? : Double, autocast? : DType, capacity~ : Int32) -> MetalTraining raise TensorError
+pub fn metal_training(ArrayView[Array[Dim]], ArrayView[Array[Dim]], (Array[Tensor], Array[Indices]) -> Tensor raise TensorError, () -> Array[Tensor], Array[Tensor], MetalRule, lr~ : Double, decay~ : Double, step~ : Int32, scale~ : Double, good~ : Int32, interval~ : Int32, limit? : Double, autocast? : DType, key? : RandomKey, capacity~ : Int32) -> MetalTraining raise TensorError
 
 pub fn ones(ArrayView[Int32], dtype? : DType, requires_grad? : Bool) -> Tensor raise TensorError
 
@@ -115,29 +117,40 @@ type DynamicPlan
 pub fn DynamicPlan::DynamicPlan(ArrayView[Array[Dim]], (Graph, Array[Expr]) -> Array[Expr] raise TensorError, capacity? : Int32) -> Self raise TensorError
 pub fn DynamicPlan::autocast(Self, DType) -> Self raise TensorError
 pub fn DynamicPlan::capture(ArrayView[Array[Dim]], (Array[Tensor]) -> Array[Tensor] raise TensorError, capacity? : Int32) -> Self raise TensorError
+pub fn DynamicPlan::capture_indexed(ArrayView[Array[Dim]], ArrayView[Array[Dim]], (Array[Tensor], Array[Indices]) -> Array[Tensor] raise TensorError, capacity? : Int32) -> Self raise TensorError
 pub fn DynamicPlan::clear_cache(Self) -> Unit
-pub fn DynamicPlan::metal(Self, ArrayView[Array[Int32]], compact? : ArrayView[Int32]) -> MetalPlan raise TensorError
-pub fn DynamicPlan::prepare(Self, ArrayView[Tensor]) -> Plan raise TensorError
-pub fn DynamicPlan::run(Self, ArrayView[Tensor], fuse? : Bool) -> Array[Tensor] raise TensorError
-pub fn DynamicPlan::specialize(Self, ArrayView[Array[Int32]]) -> Plan raise TensorError
+pub fn DynamicPlan::indexed(ArrayView[Array[Dim]], ArrayView[Array[Dim]], (Graph, Array[Expr], Array[IndexExpr]) -> Array[Expr] raise TensorError, capacity? : Int32) -> Self raise TensorError
+pub fn DynamicPlan::metal(Self, ArrayView[Array[Int32]], index_shapes? : ArrayView[Array[Int32]], compact? : ArrayView[Int32]) -> MetalPlan raise TensorError
+pub fn DynamicPlan::prepare(Self, ArrayView[Tensor], indices? : ArrayView[Indices]) -> Plan raise TensorError
+pub fn DynamicPlan::run(Self, ArrayView[Tensor], indices? : ArrayView[Indices], key? : RandomKey, fuse? : Bool) -> Array[Tensor] raise TensorError
+pub fn DynamicPlan::specialize(Self, ArrayView[Array[Int32]], index_shapes? : ArrayView[Array[Int32]]) -> Plan raise TensorError
 pub fn DynamicPlan::stats(Self) -> CacheStats
 pub fn DynamicPlan::with_gradients(Self, ArrayView[Int32], output? : Int32, seed? : Array[Dim]) -> Self raise TensorError
 
 type Expr
 pub fn Expr::abs(Self) -> Self
 pub fn Expr::add(Self, Self) -> Self raise TensorError
+pub fn Expr::avg_pool2d(Self, (Int32, Int32), stride? : (Int32, Int32), padding? : (Int32, Int32), count_include_pad? : Bool) -> Self raise TensorError
 pub fn Expr::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Expr::causal_softmax(Self, diagonal? : Int32) -> Self raise TensorError
 pub fn Expr::clamp(Self, Double, Double) -> Self raise TensorError
+pub fn Expr::conv2d(Self, Self, bias? : Self, stride? : (Int32, Int32), padding? : (Int32, Int32), dilation? : (Int32, Int32), groups? : Int32) -> Self raise TensorError
+pub fn Expr::conv_transpose2d(Self, Self, bias? : Self, stride? : (Int32, Int32), padding? : (Int32, Int32), output_padding? : (Int32, Int32), dilation? : (Int32, Int32), groups? : Int32) -> Self raise TensorError
 pub fn Expr::detach(Self) -> Self
 pub fn Expr::div(Self, Self) -> Self raise TensorError
+pub fn Expr::dropout(Self, Double) -> Self raise TensorError
+pub fn Expr::embedding(Self, IndexExpr, padding_idx? : Int32, scale_grad_by_freq? : Bool) -> Self raise TensorError
 pub fn Expr::exp(Self) -> Self
+pub fn Expr::fold2d(Self, (Int32, Int32), (Int32, Int32), stride? : (Int32, Int32), padding? : (Int32, Int32), dilation? : (Int32, Int32)) -> Self raise TensorError
+pub fn Expr::gather(Self, Int32, IndexExpr) -> Self raise TensorError
 pub fn Expr::gelu(Self) -> Self
+pub fn Expr::index_select(Self, Int32, IndexExpr) -> Self raise TensorError
 pub fn Expr::layer_norm(Self, ArrayView[Int32], eps? : Double) -> Self raise TensorError
 pub fn Expr::linear(Self, Self, bias? : Self) -> Self raise TensorError
 pub fn Expr::log(Self) -> Self
 pub fn Expr::log_softmax(Self) -> Self
 pub fn Expr::matmul(Self, Self, transpose_a? : Bool, transpose_b? : Bool) -> Self raise TensorError
+pub fn Expr::max_pool2d(Self, (Int32, Int32), stride? : (Int32, Int32), padding? : (Int32, Int32)) -> Self raise TensorError
 pub fn Expr::mean(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Expr::mean_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
 pub fn Expr::mul(Self, Self) -> Self raise TensorError
@@ -146,6 +159,7 @@ pub fn Expr::relu(Self) -> Self
 pub fn Expr::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Expr::rms_norm(Self, ArrayView[Int32], eps? : Double) -> Self raise TensorError
 pub fn Expr::scale(Self, Double) -> Self
+pub fn Expr::scatter_add(Self, Int32, IndexExpr, Self) -> Self raise TensorError
 pub fn Expr::shape(Self) -> Array[Int32]
 pub fn Expr::shift(Self, Double) -> Self
 pub fn Expr::sigmoid(Self) -> Self
@@ -159,8 +173,10 @@ pub fn Expr::sub(Self, Self) -> Self raise TensorError
 pub fn Expr::sum(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Expr::sum_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
 pub fn Expr::t(Self) -> Self raise TensorError
+pub fn Expr::take(Self, Int32, IndexExpr) -> Self raise TensorError
 pub fn Expr::tanh(Self) -> Self
 pub fn Expr::transpose(Self, Int32, Int32) -> Self raise TensorError
+pub fn Expr::unfold2d(Self, (Int32, Int32), stride? : (Int32, Int32), padding? : (Int32, Int32), dilation? : (Int32, Int32)) -> Self raise TensorError
 
 type Gradients
 pub fn Gradients::add(Self, Self) -> Self raise TensorError
@@ -169,11 +185,20 @@ pub fn Gradients::get(Self, Tensor) -> Tensor raise TensorError
 
 type Graph
 pub fn Graph::Graph() -> Self
-pub fn Graph::apply(Self, Plan, ArrayView[Expr]) -> Array[Expr] raise TensorError
+pub fn Graph::apply(Self, Plan, ArrayView[Expr], indices? : ArrayView[IndexExpr]) -> Array[Expr] raise TensorError
 pub fn Graph::compile(Self, ArrayView[Expr]) -> Plan raise TensorError
 pub fn Graph::full(Self, ArrayView[Int32], Double) -> Expr raise TensorError
 pub fn Graph::gradients(Self, Expr, ArrayView[Expr], seed? : Expr) -> Array[Expr] raise TensorError
+pub fn Graph::index_input(Self, ArrayView[Int32]) -> IndexExpr raise TensorError
 pub fn Graph::input(Self, ArrayView[Int32]) -> Expr raise TensorError
+pub fn Graph::rand(Self, ArrayView[Int32], low? : Double, high? : Double) -> Expr raise TensorError
+pub fn Graph::randn(Self, ArrayView[Int32], mean? : Double, std? : Double) -> Expr raise TensorError
+
+type IndexExpr
+pub fn IndexExpr::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn IndexExpr::one_hot(Self, Int32) -> Expr raise TensorError
+pub fn IndexExpr::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
+pub fn IndexExpr::shape(Self) -> Array[Int32]
 
 type Indices
 pub fn Indices::at(Self, ArrayView[Int32]) -> Int32 raise TensorError
@@ -183,6 +208,7 @@ pub fn Indices::one_hot(Self, Int32, dtype? : DType) -> Tensor raise TensorError
 pub fn Indices::reshape(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Indices::shape(Self) -> Array[Int32]
 pub fn Indices::to_array(Self) -> Array[Int32]
+pub fn Indices::to_metal(Self) -> MetalIndices raise TensorError
 
 type Mask
 pub fn Mask::all(Self) -> Bool
@@ -196,6 +222,10 @@ pub fn Mask::logical_or(Self, Self) -> Self raise TensorError
 pub fn Mask::shape(Self) -> Array[Int32]
 pub fn Mask::to_array(Self) -> Array[Bool]
 pub fn Mask::to_tensor(Self, dtype? : DType) -> Tensor
+
+type MetalIndices
+pub fn MetalIndices::download(Self) -> Indices raise TensorError
+pub fn MetalIndices::shape(Self) -> Array[Int32]
 
 type MetalJob
 pub fn MetalJob::wait(Self) -> Array[MetalTensor] raise TensorError
@@ -215,8 +245,8 @@ pub struct MetalMetrics {
 
 type MetalPlan
 pub fn MetalPlan::input_dtypes(Self) -> Array[DType]
-pub fn MetalPlan::run(Self, ArrayView[MetalTensor]) -> Array[MetalTensor] raise TensorError
-pub fn MetalPlan::submit(Self, ArrayView[MetalTensor]) -> MetalJob raise TensorError
+pub fn MetalPlan::run(Self, ArrayView[MetalTensor], indices? : ArrayView[MetalIndices], key? : RandomKey) -> Array[MetalTensor] raise TensorError
+pub fn MetalPlan::submit(Self, ArrayView[MetalTensor], indices? : ArrayView[MetalIndices], key? : RandomKey) -> MetalJob raise TensorError
 pub fn MetalPlan::summary(Self) -> MetalSummary
 
 pub(all) enum MetalRule {
@@ -241,23 +271,40 @@ pub struct MetalSummary {
 }
 
 type MetalTensor
+pub fn MetalTensor::argmax(Self, axis? : Int32, keepdim? : Bool) -> MetalIndices raise TensorError
+pub fn MetalTensor::argmin(Self, axis? : Int32, keepdim? : Bool) -> MetalIndices raise TensorError
+pub fn MetalTensor::argsort(Self, axis? : Int32, descending? : Bool) -> MetalIndices raise TensorError
 pub fn MetalTensor::download(Self) -> Tensor raise TensorError
 pub fn MetalTensor::dtype(Self) -> DType
 pub fn MetalTensor::shape(Self) -> Array[Int32]
+pub fn MetalTensor::sort(Self, axis? : Int32, descending? : Bool) -> (Self, MetalIndices) raise TensorError
+pub fn MetalTensor::topk(Self, Int32, axis? : Int32, largest? : Bool) -> (Self, MetalIndices) raise TensorError
 
 type MetalTraining
-pub fn MetalTraining::run(Self, ArrayView[Array[MetalTensor]], lr~ : Double) -> TrainingReport raise TensorError
+pub fn MetalTraining::random_key(Self) -> RandomKey?
+pub fn MetalTraining::run(Self, ArrayView[Array[MetalTensor]], indices? : ArrayView[Array[MetalIndices]], lr~ : Double) -> TrainingReport raise TensorError
 pub fn MetalTraining::stats(Self) -> CacheStats
 pub fn MetalTraining::values(Self) -> Array[MetalTensor]
 
 type Plan
 pub fn Plan::autocast(Self, DType) -> Self raise TensorError
+pub fn Plan::index_shapes(Self) -> Array[Array[Int32]]
 pub fn Plan::input_shapes(Self) -> Array[Array[Int32]]
 pub fn Plan::metal(Self, fuse? : Bool, compact? : ArrayView[Int32]) -> MetalPlan raise TensorError
 pub fn Plan::metal_summary(Self, fuse? : Bool) -> MetalSummary
 pub fn Plan::output_shapes(Self) -> Array[Array[Int32]]
-pub fn Plan::run(Self, ArrayView[Tensor], fuse? : Bool) -> Array[Tensor] raise TensorError
+pub fn Plan::run(Self, ArrayView[Tensor], indices? : ArrayView[Indices], key? : RandomKey, fuse? : Bool) -> Array[Tensor] raise TensorError
 pub fn Plan::with_gradients(Self, ArrayView[Int32], output? : Int32, seed? : Bool) -> Self raise TensorError
+
+#derive(Eq, @debug.Debug)
+pub struct RandomKey {
+  seed : UInt64
+  counter : UInt64
+}
+pub fn RandomKey::RandomKey(UInt64, counter? : UInt64) -> Self
+pub fn RandomKey::advance(Self, by? : UInt64) -> Self
+pub fn RandomKey::randint(Self, ArrayView[Int32], Int32, low? : Int32) -> Indices raise TensorError
+pub fn RandomKey::randint_metal(Self, ArrayView[Int32], Int32, low? : Int32) -> MetalIndices raise TensorError
 
 type Tensor
 pub fn Tensor::abs(Self) -> Self
@@ -284,8 +331,9 @@ pub fn Tensor::detach(Self) -> Self
 pub fn Tensor::diag_embed(Self, offset? : Int32) -> Self raise TensorError
 pub fn Tensor::diagonal(Self, offset? : Int32, axis1? : Int32, axis2? : Int32) -> Self raise TensorError
 pub fn Tensor::div(Self, Self) -> Self raise TensorError
+pub fn Tensor::dropout(Self, Double, rng? : @random.Rand) -> Self raise TensorError
 pub fn Tensor::dtype(Self) -> DType
-pub fn Tensor::embedding(Self, Indices) -> Self raise TensorError
+pub fn Tensor::embedding(Self, Indices, padding_idx? : Int32, scale_grad_by_freq? : Bool) -> Self raise TensorError
 pub fn Tensor::eq(Self, Self) -> Mask raise TensorError
 pub fn Tensor::exp(Self) -> Self
 pub fn Tensor::expm1(Self) -> Self
@@ -369,6 +417,7 @@ pub fn Tensor::sub(Self, Self) -> Self raise TensorError
 pub fn Tensor::sum(Self, axis? : Int32, keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::sum_axes(Self, ArrayView[Int32], keepdim? : Bool) -> Self raise TensorError
 pub fn Tensor::t(Self) -> Self raise TensorError
+pub fn Tensor::take(Self, Int32, Indices) -> Self raise TensorError
 pub fn Tensor::tanh(Self) -> Self
 pub fn Tensor::tensordot(Self, Self, ArrayView[Int32], ArrayView[Int32]) -> Self raise TensorError
 pub fn Tensor::to_array(Self) -> Array[Double]

@@ -56,9 +56,10 @@ fn Step::batch_shader(
   let across = (n - 1) / 16 + 1
   let down = (m - 1) / 16 + 1
   let tiles = across * down
+  let epilogue = self.epilogue(plan)
   let source =
-    $|\{METAL_PRELUDE}
-    $|kernel void tensail(\{ah}, \{bh}, device float *out [[buffer(2)]], uint group [[threadgroup_position_in_grid]],
+    $|\{epilogue.header}
+    $|kernel void tensail(\{ah}, \{bh}, \{epilogue.bindings}, uint group [[threadgroup_position_in_grid]],
     $|    uint tid [[thread_index_in_threadgroup]]) {
     $|    uint batch = group / \{tiles}u, tile = group % \{tiles}u;
     $|    uint x = tid % 16, y = tid / 16;
@@ -74,8 +75,11 @@ fn Step::batch_shader(
     $|        for (uint j = 0; j < 16; ++j) sum = fma(left[y][j], right[j][x], sum);
     $|        threadgroup_barrier(mem_flags::mem_threadgroup);
     $|    }
-    $|    if (row < \{m}u && col < \{n}u)
-    $|        out[(batch * \{m}u + row) * \{n}u + col] = sum;
+    $|    if (row < \{m}u && col < \{n}u) {
+    $|        uint i = (batch * \{m}u + row) * \{n}u + col;
+    $|        float total = sum;
+    $|        \{epilogue.store()}
+    $|    }
     $|}
   { source, groups: tiles * product(batch), threads: 256, }
 }
@@ -92,12 +96,7 @@ fn Step::simd_product(
   let { m, n, k, batch, ta, tb, .. } = dims
   let a = plan.batch_index(self.args[0], batch)
   let b = plan.batch_index(self.args[1], batch)
-  let storage = match dtype {
-    F16 => "half"
-    BF16 => "bfloat"
-    F32 => "float"
-    F64 => abort("Metal does not support Float64")
-  }
+  let storage = dtype.matrix_type()
   let lda = if ta { m } else { k }
   let ldb = if tb { k } else { n }
   let ia = if ta {
@@ -115,7 +114,7 @@ fn Step::simd_product(
   // Shift the last window inward so every matrix load stays in bounds.
   // Only publish the suffix owned by the original tile. Specialize the
   // store at compile time so the compiler needs one path for all sums.
-  let partial = m % 32 != 0 || n % 32 != 0
+  let epilogue = self.epilogue(plan)
   let tail = if k % 8 == 0 { "false" } else { "t + 8u > \{k}u" }
   let last_a = if ta {
     "(t + p) * \{m}u + row + lane"
@@ -128,17 +127,16 @@ fn Step::simd_product(
     "(t + p) * \{n}u + col + lane"
   }
   let source =
-    $|\{METAL_PRELUDE}
+    $|\{epilogue.header}
     $|#include <metal_simdgroup_matrix>
     $|kernel void tensail(device const \{storage} *a [[buffer(0)]],
-    $|    device const \{storage} *b [[buffer(1)]], device float *out [[buffer(2)]],
+    $|    device const \{storage} *b [[buffer(1)]], \{epilogue.bindings},
     $|    uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {
     $|    uint batch = group / \{tiles}u, tile = group % \{tiles}u;
     $|    uint firstRow = tile / \{across}u * 32u, firstCol = tile % \{across}u * 32u;
     $|    uint row = min(firstRow, \{m - 32}u), col = min(firstCol, \{n - 32}u);
     $|    uint startA = (\{a}) * \{m * k}u, startB = (\{b}) * \{k * n}u;
     $|    threadgroup \{storage} left[32 * 8], right[8 * 32];
-    $|    threadgroup float scratch[32 * 32];
     $|    simdgroup_float8x8 sum[4][4];
     $|    for (uint r = 0; r < 4; ++r)
     $|        for (uint c = 0; c < 4; ++c)
@@ -167,18 +165,7 @@ fn Step::simd_product(
     $|            for (uint c = 0; c < 4; ++c)
     $|                simdgroup_multiply_accumulate(sum[r][c], x[r], y[c], sum[r][c]);
     $|    }
-    $|    for (uint r = 0; r < 4; ++r)
-    $|        for (uint c = 0; c < 4; ++c) {
-    $|            uint index = (batch * \{m}u + row + 8u * r) * \{n}u + col + 8u * c;
-    $|            if (\{partial}) simdgroup_store(sum[r][c], scratch + 256 * r + 8 * c, 32);
-    $|            else simdgroup_store(sum[r][c], out + index, \{n});
-    $|        }
-    $|    if (\{partial}) {
-    $|        simdgroup_barrier(mem_flags::mem_threadgroup);
-    $|        if (col + lane >= firstCol)
-    $|            for (uint i = firstRow - row; i < 32; ++i)
-    $|                out[(batch * \{m}u + row + i) * \{n}u + col + lane] = scratch[i * 32 + lane];
-    $|    }
+    $|    \{epilogue.store_tile(m,n,32)}
     $|}
   { source, groups: tiles * product(batch), threads: 32, }
 }

@@ -117,6 +117,18 @@ MOONBIT_FFI_EXPORT int32_t tensail_graph_download(TensailMetalRef *ref, float *o
     return metal_graph->download(ref->object, out, Moonbit_array_length(out));
 }
 
+/* The graph ABI copies 32-bit words by memcpy. Keep the typed integer
+   boundary here so no index passes through a numeric float conversion. */
+MOONBIT_FFI_EXPORT TensailMetalRef *tensail_graph_upload_indices(
+    const int32_t *indices, int32_t count) {
+    return metal_ref(metal_graph->buffer(count ? (const float *)indices : NULL, count));
+}
+
+MOONBIT_FFI_EXPORT int32_t tensail_graph_download_indices(
+    TensailMetalRef *ref, int32_t *out) {
+    return metal_graph->download(ref->object, (float *)out, Moonbit_array_length(out));
+}
+
 MOONBIT_FFI_EXPORT TensailMetalRef *tensail_graph_compute(
     uint8_t *source, int32_t *bindings, int32_t groups, int32_t threads, uint8_t *error) {
     return metal_ref(metal_graph->compute(

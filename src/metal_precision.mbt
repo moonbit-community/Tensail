@@ -24,25 +24,6 @@ fn DType::metal_rounded(self : DType, x : String) -> String {
 }
 
 ///|
-/// Keep BF16 as raw words so the tiled kernel also works without native
-/// bfloat support in the Metal shading language.
-fn Half::pack_shader(self : Half, size : Int32) -> Shader {
-  let (storage, convert) = match self {
-    Binary16 => ("half", "half")
-    BFloat16 => ("ushort", "pack_bf")
-  }
-  let source =
-    $|\{METAL_PRELUDE}
-    $|\{METAL_BFLOAT}
-    $|kernel void tensail(device const float *x [[buffer(0)]],
-    $|    device \{storage} *out [[buffer(1)]], uint i [[thread_position_in_grid]]) {
-    $|    if (i >= \{size}u) return;
-    $|    out[i] = \{convert}(x[i]);
-    $|}
-  { source, groups: (size - 1) / 256 + 1, threads: 256, }
-}
-
-///|
 /// Views created by matrix pullbacks retain their source's storage type.
 fn Plan::operand_type(self : Plan, id : Int32) -> DType {
   let mut node = self.nodes[id]
@@ -122,4 +103,16 @@ fn Plan::input_formats(
     }
   }
   formats
+}
+
+///|
+/// Native SIMD matrix operands require the Metal 3.1 capability check.
+/// Scalar kernels keep the raw BF16 word path on older systems.
+fn DType::matrix_type(self : DType) -> String {
+  match self {
+    F16 => "half"
+    BF16 => "bfloat"
+    F32 => "float"
+    F64 => abort("Metal does not support Float64")
+  }
 }

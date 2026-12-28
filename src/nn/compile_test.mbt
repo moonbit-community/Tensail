@@ -104,18 +104,22 @@ test "device parameter uploads follow leaf replacement, independently of plan ev
 ///|
 test "training dropout cannot freeze a random mask" {
   let m = @nn.Dropout(0.5)
-  let x = @tensail.ones([4])
-  let train = @nn.compile(m, [Fixed(4)], mode=Train)
+  let x = @tensail.ones([64])
+  let train = @nn.compile(m, [Fixed(64)], mode=Train)
   let failed = try {
     ignore(train.forward(x))
     false
   } catch {
-    @tensail.CaptureError(_) => true
+    @tensail.InvalidArgument(_) => true
     _ => false
   }
   assert_true(failed)
-  assert_eq(train.stats().entries, 0)
-  assert_eq(@nn.compile(m, [Fixed(4)]).forward(x).to_array(), x.to_array())
+  let key = @tensail.RandomKey(13UL)
+  let a = train.forward(x, key~)
+  assert_eq(a.to_array(), train.forward(x, key~).to_array())
+  assert_true(a.to_array() != train.forward(x, key=key.advance()).to_array())
+  assert_eq(train.stats().entries, 1)
+  assert_eq(@nn.compile(m, [Fixed(64)]).forward(x).to_array(), x.to_array())
 }
 
 ///|
@@ -132,7 +136,8 @@ test "autocast keeps reusable weight leaves compact and affine bias wide on devi
     check_values(model.forward_metal(input).download(), expected.to_array())
     let after = @tensail.metal_metrics().unwrap()
     assert_eq(after.uploaded_bytes - before.uploaded_bytes, 42L)
-    assert_eq(after.steps - before.steps, 6L)
+    // Each call packs the data and runs a product with its bias epilogue.
+    assert_eq(after.steps - before.steps, 4L)
     layer.weight.assign(layer.weight.value().shift(0.2))
     check_values(
       model.forward_metal(input).download(),
