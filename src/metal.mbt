@@ -191,6 +191,66 @@ fn device_failure(context : String, error : FixedArray[Byte]) -> TensorError {
 }
 
 ///|
+fn MetalDriver::buffer(
+  self : MetalDriver,
+  size : Int32,
+) -> MetalHandle raise TensorError {
+  let buffer = (self.allocate)(size)
+  guard (self.valid)(buffer) else {
+    raise DeviceError("Metal buffer allocation failed")
+  }
+  buffer
+}
+
+///|
+fn MetalDriver::kernel(
+  self : MetalDriver,
+  shader : Shader,
+  slots : Array[Int32],
+  index : Int32,
+) -> MetalHandle raise TensorError {
+  let error = FixedArray::make(2048, b'\x00')
+  let op = (self.compute)(
+    @utf8.encode(shader.source),
+    FixedArray::from_array(slots),
+    shader.groups,
+    shader.threads,
+    error,
+  )
+  guard (self.valid)(op) else {
+    raise device_failure(
+      "Metal kernel compilation failed at step \{index}",
+      error,
+    )
+  }
+  op
+}
+
+///|
+fn MetalDriver::dispatch(
+  self : MetalDriver,
+  kernels : FixedArray[MetalHandle],
+  buffers : FixedArray[MetalHandle],
+) -> MetalHandle raise TensorError {
+  let cmd = (self.submit)(kernels, buffers)
+  guard (self.valid)(cmd) else {
+    raise DeviceError("Metal command submission failed")
+  }
+  cmd
+}
+
+///|
+fn MetalDriver::finish(
+  self : MetalDriver,
+  cmd : MetalHandle,
+) -> Unit raise TensorError {
+  let error = FixedArray::make(1024, b'\x00')
+  guard (self.wait)(cmd, error) else {
+    raise device_failure("Metal command failed", error)
+  }
+}
+
+///|
 /// Encode all steps in one command buffer. Multiple jobs may be in flight.
 /// A job retains its device outputs, never a pointer to borrowed host storage.
 pub fn MetalPlan::submit(
@@ -210,11 +270,7 @@ pub fn MetalPlan::submit(
     if i < count {
       return inputs[i].data
     }
-    let buffer = (driver.allocate)(self.capacities[i - count])
-    guard (driver.valid)(buffer) else {
-      raise DeviceError("Metal buffer allocation failed")
-    }
-    buffer
+    driver.buffer(self.capacities[i - count])
   })
   let results : Array[MetalTensor] = Array::makei(self.outputs.length(), i => {
     data: buffers[self.outputs[i]],
@@ -224,10 +280,7 @@ pub fn MetalPlan::submit(
   if self.kernels.length() == 0 {
     return { command: None, results, }
   }
-  let cmd = (driver.submit)(self.kernels, buffers)
-  guard (driver.valid)(cmd) else {
-    raise DeviceError("Metal command submission failed")
-  }
+  let cmd = driver.dispatch(self.kernels, buffers)
   { command: Some(cmd), results, }
 }
 
@@ -236,11 +289,7 @@ pub fn MetalPlan::submit(
 /// Repeated waits return independent arrays of the same immutable tensors.
 pub fn MetalJob::wait(self : MetalJob) -> Array[MetalTensor] raise TensorError {
   if self.command is Some(cmd) {
-    let driver = require_metal()
-    let error = FixedArray::make(1024, b'\x00')
-    guard (driver.wait)(cmd, error) else {
-      raise device_failure("Metal command failed", error)
-    }
+    require_metal().finish(cmd)
   }
   self.results.copy()
 }
@@ -273,21 +322,7 @@ pub fn Plan::metal(
     shader : Shader,
     slots : Array[Int32],
   ) -> Unit raise TensorError {
-    let error = FixedArray::make(2048, b'\x00')
-    let op = (driver.compute)(
-      @utf8.encode(shader.source),
-      FixedArray::from_array(slots),
-      shader.groups,
-      shader.threads,
-      error,
-    )
-    guard (driver.valid)(op) else {
-      raise device_failure(
-        "Metal kernel compilation failed at step \{kernels.length()}",
-        error,
-      )
-    }
-    kernels.push(op)
+    kernels.push(driver.kernel(shader, slots, kernels.length()))
   }
   for step in schedule.steps {
     let node = self.nodes[step.root]
