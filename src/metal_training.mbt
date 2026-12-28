@@ -205,19 +205,29 @@ pub fn MetalTraining::run(
     self.lr = lr
   }
   let pending = []
+  let scratch = []
+  let destinations = []
   let mut candidate = self.state
-  for inputs in batches {
+  for i, inputs in batches {
     // Snapshot bindings before a cache miss may call user code.
     let batch = inputs.copy()
     let plan = self.prepare(batch)
     if pending.length() >= TRAIN_IN_FLIGHT {
       self.driver.finish(pending.remove(0))
     }
-    let (cmd, next) = plan.submit(
+    // Only the two private destinations rotate. Never reuse self.state,
+    // which may still be visible to callers and is the rollback snapshot.
+    // The Metal queue tracks reads and writes to these shared buffers.
+    if i < 2 {
+      destinations.push(self.state.allocate_like(self.driver))
+    }
+    let next = destinations[i % 2]
+    let cmd = plan.submit(
       self.driver,
       batch,
       candidate,
-      self.config.params,
+      next,
+      scratch,
       self.rate,
     )
     candidate = next

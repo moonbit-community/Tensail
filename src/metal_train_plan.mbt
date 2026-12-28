@@ -4,7 +4,7 @@
 priv struct TrainingPlan {
   kernels : FixedArray[MetalHandle]
   capacities : Array[Int32]
-  chunks : Int32
+  params : Int32
 }
 
 ///|
@@ -34,10 +34,10 @@ fn Specialization::training(
   }
   let n = config.params
   let seed = config.batch + n
-  let moments = seed + 1 + graph.capacities.length()
+  let parts = seed + 1 + graph.capacities.length()
+  let moments = parts + 1
   let rate = moments + n * config.rule.moments()
-  let parts = rate + 1
-  let control = parts + 1
+  let control = rate + 1
   let next = control + 1
   let mut chunks = 0
   for i in 0..<n {
@@ -76,8 +76,8 @@ fn Specialization::training(
   }
   let executable = {
     kernels: FixedArray::from_array(kernels),
-    capacities: graph.capacities,
-    chunks,
+    capacities: graph.capacities + [chunks * 2],
+    params: n,
   }
   self.device = Some(Train(executable))
   executable
@@ -92,34 +92,49 @@ priv struct TrainingBuffers {
 }
 
 ///|
+fn TrainingBuffers::allocate_like(
+  self : TrainingBuffers,
+  driver : MetalDriver,
+) -> TrainingBuffers raise TensorError {
+  let values = self.values.map(x => {
+    ..x,
+    data: driver.buffer(product(x.shape)),
+  })
+  { values, control: driver.buffer(CONTROL_WORDS), }
+}
+
+///|
 fn TrainingPlan::submit(
   self : TrainingPlan,
   driver : MetalDriver,
   batch : Array[MetalTensor],
   current : TrainingBuffers,
-  n : Int32,
+  next : TrainingBuffers,
+  scratch : Array[(Int32, MetalHandle)],
   rate : MetalTensor,
-) -> (MetalHandle, TrainingBuffers) raise TensorError {
+) -> MetalHandle raise TensorError {
   let slots = batch.map(x => x.data)
-  for x in current.values[:n] {
+  for x in current.values[:self.params] {
     slots.push(x.data)
   }
   slots.push(current.control)
-  for size in self.capacities {
-    slots.push(driver.buffer(size))
+  // A run can switch shapes. Grow only the affected slots. The native
+  // command keeps a lease on the previous buffer until it completes.
+  for i, size in self.capacities {
+    if i == scratch.length() {
+      scratch.push((size, driver.buffer(size)))
+    } else if scratch[i].0 < size {
+      scratch[i] = (size, driver.buffer(size))
+    }
+    slots.push(scratch[i].1)
   }
-  for m in current.values[n:] {
+  for m in current.values[self.params:] {
     slots.push(m.data)
   }
   slots.push(rate.data)
-  slots.push(driver.buffer(self.chunks * 2))
-  let control = driver.buffer(CONTROL_WORDS)
-  slots.push(control)
-  let values = current.values.map(x => {
-    let data = driver.buffer(product(x.shape))
-    slots.push(data)
-    { ..x, data, }
-  })
-  let cmd = driver.dispatch(self.kernels, FixedArray::from_array(slots))
-  (cmd, { values, control, })
+  slots.push(next.control)
+  for x in next.values {
+    slots.push(x.data)
+  }
+  driver.dispatch(self.kernels, FixedArray::from_array(slots))
 }

@@ -357,3 +357,54 @@ test "causal attention, normalization and tied weights train in mixed precision"
   ignore(trainer.step(short))
   assert_eq(trainer.stats().misses, 2L)
 }
+
+///|
+/// Compared with 17 updates using PyTorch 2.16 MPS _fused_adamw_ and
+/// MLX 0.33 value_and_grad with bias-corrected AdamW and the same clipping.
+test "queued classification preserves snapshots and reuses scratch beyond the in-flight window" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  let x = @tensail.tensor([-1, 0.5, 1.5, 2, 0.25, -2], [3, 2]).to_metal()
+  let target = @tensail.indices([0, 2, 1], [3]).one_hot(3).to_metal()
+  let w = @nn.Parameter(
+    @tensail.tensor([0.5, -0.2, 0.1, 0.3, -0.4, 0.8], [3, 2]),
+  )
+  let b = @nn.Parameter(@tensail.tensor([0.2, -0.1, 0], [3]))
+  let opt = @optim.adamw([w, b], lr=0.01, weight_decay=0.1)
+  let trainer = opt.metal(
+    [[Fixed(3), Fixed(2)], [Fixed(3), Fixed(3)]],
+    xs => {
+      @nn.cross_entropy_probs(xs[0].linear(w.value(), bias=b.value()), xs[1])
+    },
+    max_norm=0.25,
+  )
+  let batch = [x, target]
+  ignore(trainer.step(batch))
+  let saved = trainer.parameters()[0]
+  let before = @tensail.metal_metrics().unwrap()
+  ignore(trainer.run(Array::make(2, batch)))
+  let middle = @tensail.metal_metrics().unwrap()
+  let result = trainer.run(Array::make(14, batch))
+  let after = @tensail.metal_metrics().unwrap()
+  fn requests(m : @tensail.MetalMetrics) -> Int64 {
+    m.allocations + m.reuses
+  }
+  assert_true(
+    requests(after) - requests(middle) <= requests(middle) - requests(before),
+  )
+  assert_eq(after.downloaded_bytes - before.downloaded_bytes, 64L)
+  assert_eq(after.uploaded_bytes, before.uploaded_bytes)
+  assert_true((result.loss - 1.03586936).abs() < 3.0e-6)
+  assert_true((result.update.unwrap().grad_norm - 0.96538019).abs() < 3.0e-6)
+  trainer.sync()
+  close(
+    saved.download(),
+    [0.48950002, -0.18979999, 0.08990732, 0.28970003, -0.38960001, 0.80919999],
+    tol=3.0e-6,
+  )
+  close(
+    w.value(),
+    [0.32240495, -0.02817089, 0.24532542, 0.12645192, -0.22428432, 0.95504081],
+    tol=3.0e-6,
+  )
+  close(b.value(), [0.04744523, 0.06262434, -0.17247824], tol=3.0e-6)
+}
