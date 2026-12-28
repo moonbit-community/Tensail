@@ -48,6 +48,7 @@ fn initial_control(
 fn read_report(
   driver : MetalDriver,
   control : MetalHandle,
+  limit : Double?,
 ) -> TrainingReport raise TensorError {
   let data = raw_floats(8)
   guard (driver.download)(control, data) else {
@@ -67,20 +68,18 @@ fn read_report(
     raise GradientError("nonfinite optimizer update")
   }
   let peak = data[4].to_double()
+  let norm = if peak.is_finite() { peak * data[5].to_double() } else { peak }
   {
     scale: data[0].to_double(),
     step: data[1].reinterpret_as_uint().reinterpret_as_int(),
     good: data[2].reinterpret_as_uint().reinterpret_as_int(),
     loss: data[3].to_double(),
-    norm: if peak.is_finite() {
-      peak * data[5].to_double()
+    norm,
+    clip: if data[6] == 0 && limit is Some(bound) {
+      // The kernel used a normalized gradient instead of a Float32 multiplier.
+      bound / (norm + 1.0e-6)
     } else {
-      peak
-    },
-    clip: if peak.is_finite() {
       data[6].to_double()
-    } else {
-      0
     },
   }
 }
@@ -243,7 +242,7 @@ pub fn MetalTraining::run(
   while !pending.is_empty() {
     self.driver.finish(pending.remove(0))
   }
-  let report = read_report(self.driver, candidate.control)
+  let report = read_report(self.driver, candidate.control, self.config.limit)
   self.state = candidate
   report
 }

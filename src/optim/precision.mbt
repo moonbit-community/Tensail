@@ -54,7 +54,7 @@ priv struct Scaling {
 
 ///|
 /// Enable dynamic loss scaling or reset the scale after a change of regime.
-/// Only backward_step and explicitly scaled gradient arrays consume this state.
+/// Used by backward_step, explicitly scaled gradient arrays and new Metal sessions.
 pub fn Optimizer::enable_loss_scaling(
   self : Optimizer,
   initial~ : Double = 65536.0,

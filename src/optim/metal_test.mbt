@@ -187,6 +187,7 @@ test "device rejects invalid contracts and host state changes without fallback" 
     p.value().mul(xs[0]).sub(xs[1]).sum()
   }
   assert_true(rejected(() => opt.metal(spec, loss, max_norm=-1)))
+  assert_true(rejected(() => opt.metal(spec, loss, max_norm=1.0e-39)))
   assert_true(rejected(() => opt.metal(spec, loss, autocast=F32)))
   assert_true(rejected(() => opt.metal(spec, loss, capacity=0)))
   for dtype in [@tensail.F64, BF16, F16] {
@@ -228,6 +229,8 @@ test "device rejects invalid contracts and host state changes without fallback" 
   let other = opt.metal(spec, loss)
   opt.enable_loss_scaling()
   assert_true(rejected(() => other.step([a, a])))
+  opt.enable_loss_scaling(initial=1.0e-39)
+  assert_true(rejected(() => opt.metal(spec, loss)))
 }
 
 ///|
@@ -256,6 +259,27 @@ test "GPU clipping is stable across chunks, small gradients, empty slots and lar
   let tiny = @tensail.full([4097], 1.0e-25).to_metal()
   let tiny_norm = trainer.step([tiny]).update.unwrap().grad_norm
   assert_true((tiny_norm / (4097.0.sqrt() * 1.0e-25) - 1).abs() < 1.0e-6)
+}
+
+///|
+test "clipping preserves finite updates even when the multiplier underflows Float32" {
+  guard @tensail.metal_metrics() is Some(_) else { return }
+  // The norm can be either inside or outside Float32. In both cases
+  // multiplying by a rounded-to-zero clip coefficient would lose the step.
+  for magnitude in [5.0e37, 2.0e38] {
+    let p = @nn.Parameter(@tensail.zeros([4]))
+    let opt = @optim.sgd([p], lr=1)
+    let trainer = opt.metal(
+      [[Fixed(4)]],
+      xs => p.value().mul(xs[0]).sum(),
+      max_norm=1,
+    )
+    let x = @tensail.full([4], magnitude).to_metal()
+    let stats = trainer.step([x]).update.unwrap()
+    assert_true((stats.grad_norm / (2 * magnitude) - 1).abs() < 1.0e-6)
+    assert_true((stats.clip_scale * stats.grad_norm - 1).abs() < 1.0e-6)
+    close(trainer.parameters()[0].download(), Array::make(4, -0.5), tol=1.0e-6)
+  }
 }
 
 ///|

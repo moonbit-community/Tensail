@@ -22,10 +22,11 @@ struct MetalTrainer {
 
 ///|
 fn check_device_scalar(x : Double) -> Unit raise TensorError {
-  let value = Float::from_double(x).to_double()
-  guard value.is_finite() && (x == 0 || value != 0) else {
+  // Subnormals can silently become zero in Apple GPU arithmetic.
+  let value = Float::from_double(x)
+  guard value.is_finite() && (x == 0 || value.abs() >= @float.min_positive) else {
     raise @tensail.InvalidArgument(
-      "optimizer coefficient outside Float32 range",
+      "Metal optimizer coefficients must be zero or normal Float32 values",
     )
   }
 }
@@ -64,7 +65,10 @@ pub fn Optimizer::metal(
   }
   let (scale, good, interval) = match self.scaling {
     None => (1.0, 0, 0)
-    Some(s) => (s.value, s.good, s.interval)
+    Some(s) => {
+      check_device_scalar(s.value)
+      (s.value, s.good, s.interval)
+    }
   }
   let leaves = () => self.params.map(p => p.value())
   let device = @tensail.metal_training(

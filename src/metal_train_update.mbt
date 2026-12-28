@@ -25,11 +25,11 @@ const TRAIN_CONTROL : String =
   #|    uint step, good;
   #|    float loss, peak, factor, clip;
   #|    atomic_uint errors;
-  #|    float rate, correction;
+  #|    float rate, correction, clipped_peak;
   #|};
 
 ///|
-const CONTROL_WORDS : Int32 = 10
+const CONTROL_WORDS : Int32 = 11
 
 ///|
 const TRAIN_OVERFLOW : UInt32 = 1U
@@ -67,10 +67,18 @@ fn MetalRule::control_shader(
 ) -> Shader {
   let threads = row_threads(chunks)
   let clip = match limit {
-    None => "1.0f"
+    None => "out.clip = 1.0f;"
     Some(v) => {
       let l = metal_literal(v)
-      "min(1.0f, isinf(norm) ? (\{l} / peak) / factor : \{l} / (norm + 1e-6f))"
+      // Apple GPUs can flush a subnormal multiplier to zero even when
+      // the clipped gradient is ordinary. Normalize before multiplying.
+      (
+        $|out.clip = min(1.0f, \{l} / (peak * factor + 1e-6f));
+        $|if (out.clip < FLT_MIN && peak > 0) {
+        $|    out.clip = 0;
+        $|    out.clipped_peak = \{l} / (factor + 1e-6f / peak);
+        $|}
+      )
     }
   }
   let rates = match self {
@@ -121,15 +129,14 @@ fn MetalRule::control_shader(
     $|            out.good = good;
     $|        } else {
     $|            float scale = prev.scale * (finite ? 2.0f : 0.5f);
-    $|            if (isfinite(scale) && scale > 0) out.scale = scale;
+    $|            if (isfinite(scale) && scale >= FLT_MIN) out.scale = scale;
     $|        }
     $|    }
     $|    out.loss = loss;
     $|    out.peak = peak;
     $|    out.factor = factor;
     $|    if (!finite) { out.clip = 0; return; }
-    $|    float norm = peak * factor;
-    $|    out.clip = \{clip};
+    $|    \{clip}
     $|    \{rates}
     $|}
   { source, groups: 1, threads, }
@@ -202,7 +209,9 @@ fn MetalRule::update_shader(
     $|        \{skip}
     $|        return;
     $|    }
-    $|    float g = (grad[i] / scale) * c.clip;
+    $|    float raw = grad[i] / scale;
+    $|    float g = c.clip == 0 && c.peak > 0
+    $|        ? (raw / c.peak) * c.clipped_peak : raw * c.clip;
     $|    \{update}
     $|    result[i] = next;
     $|    if (\{check}) atomic_fetch_or_explicit(&c.errors, \{TRAIN_BAD_UPDATE}u, memory_order_relaxed);
