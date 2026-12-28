@@ -8,8 +8,11 @@ single-input layers. Shared parameters occur once in its parameter list.
 ## A classifier
 
 Linear weights have shape `[out, in]`. Extra leading dimensions pass through.
-Classification losses take classes on the final axis and integer targets
-with that axis removed. Feed logits directly to `cross_entropy`.
+Classes are on the final axis. Use `cross_entropy` for integer targets with
+that axis removed. For soft labels, or to compile a classifier for Metal,
+pass dense target probabilities of the same shape as the logits to
+`cross_entropy_probs`. Convert integer labels with `labels.one_hot(classes)`
+before capture. Both losses take logits directly.
 
 ```mbt check
 ///|

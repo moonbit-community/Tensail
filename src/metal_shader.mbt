@@ -29,6 +29,30 @@ fn Pointwise::metal_expr(self : Pointwise, x : String) -> String {
     Positive => "\{x} > 0.0f ? 1.0f : 0.0f"
     Tanh => "tanh(\{x})"
     Sigmoid => "logistic(\{x})"
+    Softplus => "softplus(\{x})"
+    Absolute => "abs(\{x})"
+    AbsSlope =>
+      "isnan(\{x}) ? \{x} : (\{x} == 0.0f ? 0.0f : copysign(1.0f, \{x}))"
+    Clamp(low, high) => {
+      let lo = metal_literal(low)
+      let hi = metal_literal(high)
+      "\{x} < \{lo} ? \{lo} : (\{x} > \{hi} ? \{hi} : \{x})"
+    }
+    ClampSlope(low, high) => {
+      // Compare Float32 inputs to the original Double endpoints even
+      // when rounding the bound moves it outside the interval.
+      let lower = if Float::from_double(low).to_double() < low {
+        ">"
+      } else {
+        ">="
+      }
+      let upper = if Float::from_double(high).to_double() > high {
+        "<"
+      } else {
+        "<="
+      }
+      "float(\{x} \{lower} \{metal_literal(low)} && \{x} \{upper} \{metal_literal(high)})"
+    }
     Silu => "\{x} * logistic(\{x})"
     Gelu => "0.5f * \{x} * (1.0f + gelu_tanh(\{x}))"
     GeluSlope => "gelu_slope(\{x})"
@@ -116,6 +140,12 @@ fn Step::load_function(
     $|inline float logistic(float x) {
     $|    float z = exp(-abs(x));
     $|    return (x >= 0.0f ? 1.0f : z) / (1.0f + z);
+    $|}
+    $|inline float softplus(float x) {
+    $|    float z = exp(-abs(x));
+    $|    float u = 1.0f + z;
+    $|    // Recover the part lost to rounding in (1 + z), including u == 1.
+    $|    return max(x, 0.0f) + (precise::log(u) + (z - (u - 1.0f)) / u);
     $|}
   let lines = [prelude]
   let loads = []

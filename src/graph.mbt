@@ -51,6 +51,11 @@ priv enum Pointwise {
   Gelu
   GeluSlope
   Positive
+  Softplus
+  Absolute
+  AbsSlope
+  Clamp(Double, Double)
+  ClampSlope(Double, Double)
   Exp
   Log
 }
@@ -162,6 +167,29 @@ pub fn Expr::square(self : Expr) -> Expr {
 /// Rectified linear unit.
 pub fn Expr::relu(self : Expr) -> Expr {
   self.pointwise(Scalar(Rectify))
+}
+
+///|
+/// Stable log(1 + exp(x)).
+pub fn Expr::softplus(self : Expr) -> Expr {
+  self.pointwise(Softplus)
+}
+
+///|
+/// Absolute value with zero derivative at the origin.
+pub fn Expr::abs(self : Expr) -> Expr {
+  self.pointwise(Absolute)
+}
+
+///|
+/// Restrict values to a closed interval. Both endpoints pass gradients.
+pub fn Expr::clamp(
+  self : Expr,
+  low : Double,
+  high : Double,
+) -> Expr raise TensorError {
+  check_limits(low, high)
+  self.pointwise(Clamp(low, high))
 }
 
 ///|

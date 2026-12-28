@@ -144,3 +144,76 @@ test "autocast keeps reusable weight leaves compact and affine bias wide on devi
     )
   }
 }
+
+///|
+test "compiled regression and binary objectives retain gradients at zero, edges and tails" {
+  let x = @tensail.tensor(
+    [-30, -1, -0.1, 0, 0.1, 1, 30],
+    [7],
+    requires_grad=true,
+  )
+  let y = @tensail.tensor([0, 1, 0, 0, 1, 0, 1], [7])
+  fn objectives(
+    x : @tensail.Tensor,
+    y : @tensail.Tensor,
+  ) -> Array[@tensail.Tensor] raise @tensail.TensorError {
+    [
+      @nn.binary_cross_entropy_with_logits(x, y, reduction=Unreduced),
+      @nn.l1_loss(x, y, reduction=Unreduced),
+      @nn.huber_loss(x, y, reduction=Unreduced),
+      x.clamp(-0.1, 0.1),
+      x.log_sigmoid(),
+    ]
+  }
+  let reference = objectives(x, y)
+  let plan = @tensail.capture([x, y], xs => objectives(xs[0], xs[1]))
+  for i, output in reference {
+    let joint = plan.with_gradients([0], output=i, seed=true)
+    let seed = @tensail.ones([7])
+    let inputs = [x.detach(), y, seed]
+    let expected = output.backward(seed~).get(x)
+    for use_metal in [false, true] {
+      if use_metal && @tensail.metal_metrics() is None {
+        continue
+      }
+      let values = if use_metal {
+        joint.metal().run(inputs.map(t => t.to_metal())).map(t => t.download())
+      } else {
+        joint.run(inputs)
+      }
+      check_values(values[i], output.to_array())
+      check_values(values[reference.length()], expected.to_array())
+      if i == 0 {
+        for j in [0, 6] {
+          assert_true(
+            (values[0].to_array()[j] / output.to_array()[j] - 1).abs() < 2.0e-6,
+          )
+        }
+      }
+    }
+  }
+}
+
+///|
+test "probability cross entropy agrees with indexed labels and accepts soft targets" {
+  let x = @tensail.tensor([2, -1, 0, -4, 5, 2], [2, 3], requires_grad=true)
+  let labels = @tensail.indices([0, 2], [2])
+  let probs = labels.one_hot(3)
+  let a = @nn.cross_entropy(x, labels)
+  let b = @nn.cross_entropy_probs(x, probs)
+  check_values(b, a.to_array())
+  check_values(b.backward().get(x), a.backward().get(x).to_array())
+  let soft = probs.scale(0.7).shift(0.1)
+  let target = @nn.cross_entropy(x, labels, label_smoothing=0.3)
+  let plan = @tensail.capture([x, probs], xs => {
+    [@nn.cross_entropy_probs(xs[0], xs[1])]
+  }).with_gradients([0])
+  let result = plan.run([x, soft])
+  check_values(result[0], target.to_array())
+  check_values(result[1], target.backward().get(x).to_array())
+  if @tensail.metal_metrics() is Some(_) {
+    let gpu = plan.metal().run([x.detach().to_metal(), soft.to_metal()])
+    check_values(gpu[0].download(), result[0].to_array())
+    check_values(gpu[1].download(), result[1].to_array())
+  }
+}

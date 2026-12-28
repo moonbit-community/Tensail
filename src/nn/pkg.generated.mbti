@@ -14,6 +14,8 @@ pub fn compile(&Module, ArrayView[@tensail.Dim], mode? : Mode, capacity? : Int32
 
 pub fn cross_entropy(@tensail.Tensor, @tensail.Indices, label_smoothing? : Double, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
 
+pub fn cross_entropy_probs(@tensail.Tensor, @tensail.Tensor, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
+
 pub fn huber_loss(@tensail.Tensor, @tensail.Tensor, delta? : Double, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError
 
 pub fn l1_loss(@tensail.Tensor, @tensail.Tensor, reduction? : Reduction) -> @tensail.Tensor raise @tensail.TensorError

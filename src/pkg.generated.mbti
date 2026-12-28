@@ -124,9 +124,11 @@ pub fn DynamicPlan::stats(Self) -> CacheStats
 pub fn DynamicPlan::with_gradients(Self, ArrayView[Int32], output? : Int32, seed? : Array[Dim]) -> Self raise TensorError
 
 type Expr
+pub fn Expr::abs(Self) -> Self
 pub fn Expr::add(Self, Self) -> Self raise TensorError
 pub fn Expr::broadcast_to(Self, ArrayView[Int32]) -> Self raise TensorError
 pub fn Expr::causal_softmax(Self, diagonal? : Int32) -> Self raise TensorError
+pub fn Expr::clamp(Self, Double, Double) -> Self raise TensorError
 pub fn Expr::detach(Self) -> Self
 pub fn Expr::div(Self, Self) -> Self raise TensorError
 pub fn Expr::exp(Self) -> Self
@@ -150,6 +152,7 @@ pub fn Expr::sigmoid(Self) -> Self
 pub fn Expr::silu(Self) -> Self
 pub fn Expr::slice(Self, Int32, Int32, Int32, step? : Int32) -> Self raise TensorError
 pub fn Expr::softmax(Self) -> Self
+pub fn Expr::softplus(Self) -> Self
 pub fn Expr::sqrt(Self) -> Self
 pub fn Expr::square(Self) -> Self
 pub fn Expr::sub(Self, Self) -> Self raise TensorError

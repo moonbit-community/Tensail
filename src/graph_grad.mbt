@@ -166,6 +166,9 @@ fn Pointwise::pullback(
     Scalar(Rectify) => g.mul(x.pointwise(Positive))
     Tanh => g.mul(y.square().scale(-1).shift(1))
     Sigmoid => g.mul(y).mul(y.scale(-1).shift(1))
+    Softplus => g.mul(x.sigmoid())
+    Absolute => g.mul(x.pointwise(AbsSlope))
+    Clamp(low, high) => g.mul(x.pointwise(ClampSlope(low, high)))
     Silu => {
       let s = x.sigmoid()
       g.mul(s).mul(x.mul(s.scale(-1).shift(1)).shift(1))
@@ -174,7 +177,7 @@ fn Pointwise::pullback(
     Exp => g.mul(y)
     Log => g.div(x)
     Scalar(Root) => g.div(y.scale(2))
-    GeluSlope | Positive =>
+    GeluSlope | Positive | AbsSlope | ClampSlope(_) =>
       raise GradientError("only first-order gradients are supported")
   }
 }

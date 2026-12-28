@@ -72,6 +72,14 @@ test "data-dependent code and missing inputs fail closed, then capture recovers"
   assert_true(
     failure(() => {
       @tensail.capture([x], xs => {
+        [xs[0].map_with_grad(v => v.abs(), derivative=v => v.signum())]
+      })
+    })
+    is @tensail.CaptureError(_),
+  )
+  assert_true(
+    failure(() => {
+      @tensail.capture([x], xs => {
         if xs[0].item() > 0 {
           [xs[0].square()]
         } else {

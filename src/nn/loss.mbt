@@ -117,6 +117,22 @@ pub fn cross_entropy(
 }
 
 ///|
+/// Class-last cross entropy for finite logits and dense probability
+/// targets of the same shape. Each target row should sum to one.
+/// Use Indices::one_hot outside capture to prepare hard labels.
+pub fn cross_entropy_probs(
+  logits : Tensor,
+  targets : Tensor,
+  reduction~ : Reduction = Mean,
+) -> Tensor raise TensorError {
+  check_target(logits, targets)
+  guard logits.rank() > 0 && logits.size(-1) > 0 else {
+    raise @tensail.ShapeError("loss needs a nonempty class dimension")
+  }
+  reduce_loss(logits.log_softmax().mul(targets).sum(axis=-1).neg(), reduction)
+}
+
+///|
 /// Binary cross entropy from finite logits and targets in [0, 1]. Compute
 /// positive and negative tails separately to avoid losing a small residual.
 pub fn binary_cross_entropy_with_logits(

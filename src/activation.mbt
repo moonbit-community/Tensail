@@ -97,18 +97,22 @@ pub fn Tensor::sigmoid(self : Tensor) -> Tensor {
 ///|
 /// Evaluate log(1 + exp(x)) without overflowing.
 pub fn Tensor::softplus(self : Tensor) -> Tensor {
-  self.map_with_grad(
+  self
+  .differentiable_map(
     x => x.max(0.0) + @math.ln_1p(@math.exp(-x.abs())),
-    derivative=logistic,
+    logistic,
   )
+  .observed(self, x => x.softplus())
 }
 
 ///|
 /// Stable logarithm of the sigmoid.
 pub fn Tensor::log_sigmoid(self : Tensor) -> Tensor {
-  self.map_with_grad(x => x.min(0.0) - @math.ln_1p(@math.exp(-x.abs())), derivative=x => {
+  self
+  .differentiable_map(x => x.min(0.0) - @math.ln_1p(@math.exp(-x.abs())), x => {
     logistic(-x)
   })
+  .observed(self, x => x.scale(-1).softplus().scale(-1))
 }
 
 ///|

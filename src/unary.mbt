@@ -7,8 +7,17 @@ pub fn Tensor::map_with_grad(
   derivative~ : (Double) -> Double,
 ) -> Tensor {
   capture_barrier("custom elementwise callback during capture")
+  self.differentiable_map(f, derivative)
+}
+
+///|
+fn Tensor::differentiable_map(
+  self : Tensor,
+  f : (Double) -> Double,
+  derivative : (Double) -> Double,
+) -> Tensor {
   let result = self.map_raw(f)
-  if !self.requires_grad() {
+  if self.node is None {
     return result
   }
   let x = self.detach()
@@ -16,15 +25,18 @@ pub fn Tensor::map_with_grad(
 }
 
 ///|
+fn abs_slope(x : Double) -> Double {
+  if x == 0.0 {
+    0.0
+  } else {
+    x.signum()
+  }
+}
+
+///|
 /// Absolute value with a zero derivative at the origin.
 pub fn Tensor::abs(self : Tensor) -> Tensor {
-  self.map_with_grad(x => x.abs(), derivative=x => {
-    if x == 0.0 {
-      0.0
-    } else {
-      x.signum()
-    }
-  })
+  self.differentiable_map(x => x.abs(), abs_slope).observed(self, x => x.abs())
 }
 
 ///|
@@ -132,11 +144,32 @@ pub fn Tensor::clamp(
   low : Double,
   high : Double,
 ) -> Tensor raise TensorError {
+  check_limits(low, high)
+  self.clamp_valid(low, high)
+}
+
+///|
+fn check_limits(low : Double, high : Double) -> Unit raise TensorError {
   guard low <= high else {
     raise InvalidArgument("expected low <= high for clamp")
   }
-  self.map_with_grad(
+}
+
+///|
+fn clamp_slope(x : Double, low : Double, high : Double) -> Double {
+  if x >= low && x <= high {
+    1.0
+  } else {
+    0.0
+  }
+}
+
+///|
+fn Tensor::clamp_valid(self : Tensor, low : Double, high : Double) -> Tensor {
+  self
+  .differentiable_map(
     x => if x < low { low } else if x > high { high } else { x },
-    derivative=x => if x >= low && x <= high { 1.0 } else { 0.0 },
+    x => clamp_slope(x, low, high),
   )
+  .observed(self, x => x.pointwise(Clamp(low, high)))
 }
