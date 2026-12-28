@@ -1,0 +1,12 @@
+import {
+  "ZSeanYves/tensail" @ts,
+  "ZSeanYves/tensail/nn",
+  "ZSeanYves/tensail/optim",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
